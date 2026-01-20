@@ -132,6 +132,12 @@ export interface EdgeWorkerConfig {
 	// Linear configuration (global)
 	linearWorkspaceSlug?: string; // Linear workspace URL slug (e.g., "ceedar" from "https://linear.app/ceedar/...")
 
+	// Workspace-level Linear configuration for repository-less mode
+	linearToken?: string; // OAuth token for repository-less sessions (takes precedence over repository tokens)
+	linearRefreshToken?: string; // OAuth refresh token for repository-less sessions
+	linearWorkspaceId?: string; // Linear workspace ID for repository-less sessions
+	linearWorkspaceName?: string; // Linear workspace display name for repository-less sessions
+
 	// Claude config (shared across all repos)
 	defaultAllowedTools?: string[];
 	defaultDisallowedTools?: string[]; // Tools to explicitly disallow across all repositories (no defaults)
@@ -229,4 +235,10 @@ export interface EdgeConfig {
 	defaultModel?: string; // Default Claude model to use across all repositories
 	defaultFallbackModel?: string; // Default fallback model if primary model is unavailable
 	global_setup_script?: string; // Optional path to global setup script that runs for all repositories
+
+	// Workspace-level Linear configuration for repository-less mode
+	linearToken?: string; // OAuth token for repository-less sessions (takes precedence over repository tokens)
+	linearRefreshToken?: string; // OAuth refresh token for repository-less sessions
+	linearWorkspaceId?: string; // Linear workspace ID for repository-less sessions
+	linearWorkspaceName?: string; // Linear workspace display name for repository-less sessions
 }

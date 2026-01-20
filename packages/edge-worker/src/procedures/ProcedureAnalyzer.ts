@@ -295,6 +295,18 @@ IMPORTANT: Respond with ONLY the classification word, nothing else.`;
 	}
 
 	/**
+	 * Determine if a procedure requires repository access
+	 * @param procedureName - Name of the procedure
+	 * @returns true if repository is needed, false for repository-less procedures
+	 */
+	procedureNeedsRepository(procedureName: string): boolean {
+		// Procedures that don't need repository access
+		const repositoryLessProcedures = new Set(["simple-question", "plan-mode"]);
+
+		return !repositoryLessProcedures.has(procedureName);
+	}
+
+	/**
 	 * Check if procedure is complete
 	 */
 	isProcedureComplete(session: CyrusAgentSession): boolean {
