@@ -154,8 +154,12 @@ export class SelfAuthCommand extends BaseCommand {
 				reject(new Error("Missing authorization code"));
 			});
 
+			const isExternalHost =
+				process.env.CYRUS_HOST_EXTERNAL?.toLowerCase().trim() === "true";
+			const host = isExternalHost ? "0.0.0.0" : "localhost";
+
 			this.server
-				.listen({ port: this.callbackPort, host: "localhost" })
+				.listen({ port: this.callbackPort, host })
 				.then(() => {
 					console.log(
 						`Waiting for authorization on port ${this.callbackPort}...`,

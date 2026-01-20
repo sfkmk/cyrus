@@ -137,7 +137,11 @@ export class RefreshTokenCommand extends BaseCommand {
 						res.end("Not found");
 					}
 				});
-				s.listen(serverPort, () => {
+				const isExternalHost =
+					process.env.CYRUS_HOST_EXTERNAL?.toLowerCase().trim() === "true";
+				const host = isExternalHost ? "0.0.0.0" : "localhost";
+
+				s.listen(serverPort, host, () => {
 					console.log("Waiting for OAuth callback...");
 					resolve(s);
 				});
