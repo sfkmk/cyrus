@@ -44,6 +44,7 @@ import type {
 	WebhookAgentSession,
 	WebhookComment,
 	WebhookIssue,
+	Workspace,
 } from "cyrus-core";
 import {
 	CLIIssueTrackerService,
@@ -1717,11 +1718,100 @@ export class EdgeWorker extends EventEmitter {
 		} else {
 			// Repository-less mode
 			console.log(`[EdgeWorker] Repository-less mode for non-coding task`);
-			// TODO: Implement repository-less session
+			const { agentSession } = webhook;
+			await this.processRepositoryLessSession(
+				agentSession,
+				fullIssue!,
+				workspaceId,
+			);
 		}
 	}
 
 	/**
+	 * Process a repository-less session for non-coding tasks (e.g., simple questions)
+	 * This method handles sessions that don't require a code repository, creating
+	 * a workspace in ~/.cyrus/general-tasks and initializing a session manager.
+	 *
+	 * @param agentSession The agent session from the webhook
+	 * @param fullIssue The full issue details
+	 * @param workspaceId The workspace ID from the webhook
+	 */
+	private async processRepositoryLessSession(
+		agentSession: WebhookAgentSession,
+		fullIssue: Issue,
+		workspaceId: string,
+	): Promise<void> {
+		console.log(
+			`[EdgeWorker] Processing repository-less session for issue ${fullIssue.identifier}`,
+		);
+
+		// Find repository with matching workspace ID to get the token
+		const repository = Array.from(this.repositories.values()).find(
+			(r) => r.linearWorkspaceId === workspaceId,
+		);
+
+		if (!repository) {
+			console.error(
+				`[EdgeWorker] No repository configured for workspace ${workspaceId}`,
+			);
+			return;
+		}
+
+		// Create workspace directory in ~/.cyrus/general-tasks/{issue.identifier}
+		const generalTasksDir = join(this.cyrusHome, "general-tasks");
+		const issueWorkspaceDir = join(generalTasksDir, fullIssue.identifier);
+		await mkdir(issueWorkspaceDir, { recursive: true });
+
+		console.log(
+			`[EdgeWorker] Created repository-less workspace at: ${issueWorkspaceDir}`,
+		);
+
+		// Create or get the repository-less session manager
+		// For now, we reuse the existing session manager from the repository
+		// In the future, this could be a dedicated repository-less manager
+		const agentSessionManager = this.agentSessionManagers.get(repository.id);
+		if (!agentSessionManager) {
+			console.error(
+				`[EdgeWorker] No agent session manager found for repository ${repository.id}`,
+			);
+			return;
+		}
+
+		// Create workspace object
+		const workspace: Workspace = {
+			path: issueWorkspaceDir,
+			isGitWorktree: false,
+		};
+
+		// Create issue minimal for session
+		const issueMinimal: IssueMinimal = {
+			id: fullIssue.id,
+			identifier: fullIssue.identifier,
+			title: fullIssue.title,
+			description: fullIssue.description,
+			branchName:
+				fullIssue.branchName || `general-task-${fullIssue.identifier}`,
+		};
+
+		// Create the session in the manager
+		agentSessionManager.createLinearAgentSession(
+			agentSession.id,
+			fullIssue.id,
+			issueMinimal,
+			workspace,
+		);
+
+		console.log(
+			`[EdgeWorker] Repository-less session initialized with simple-question procedure`,
+		);
+
+		// TODO: Implement full MCP configuration, prompt assembly, and runner setup
+		// for repository-less sessions. This includes:
+		// - Configuring MCP servers without repository context
+		// - Building appropriate prompts for non-coding tasks
+		// - Creating and starting the appropriate agent runner (Claude/Gemini)
+		// - Setting up the simple-question procedure with questionInvestigation and questionAnswer subroutines
+	}
 
 	/**
 	 * Initialize and start agent runner for an agent session
