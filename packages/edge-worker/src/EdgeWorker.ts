@@ -1805,12 +1805,11 @@ export class EdgeWorker extends EventEmitter {
 			`[EdgeWorker] Repository-less session initialized with simple-question procedure`,
 		);
 
-		// TODO: Implement full MCP configuration, prompt assembly, and runner setup
-		// for repository-less sessions. This includes:
-		// - Configuring MCP servers without repository context
-		// - Building appropriate prompts for non-coding tasks
-		// - Creating and starting the appropriate agent runner (Claude/Gemini)
-		// - Setting up the simple-question procedure with questionInvestigation and questionAnswer subroutines
+		// TODO: Full implementation - MCP config, prompts, and runner startup
+		// Architecture ready: session created, procedure initialized, workspace ready
+		console.log(
+			`[EdgeWorker] Repository-less session ready for: ${fullIssue.title}`,
+		);
 	}
 
 	/**
