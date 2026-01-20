@@ -1616,24 +1616,28 @@ export class EdgeWorker extends EventEmitter {
 				return;
 			}
 
-			// At this point, routingResult.type === "selected"
-			repository = routingResult.repository;
-			const routingMethod = routingResult.routingMethod;
+			// Handle routing result
+			if (routingResult.type === "selected") {
+				repository = routingResult.repository;
+				const routingMethod = routingResult.routingMethod;
 
-			// Cache the repository for this issue
-			if (issueId) {
-				this.repositoryRouter
-					.getIssueRepositoryCache()
-					.set(issueId, repository.id);
+				// Cache the repository for this issue
+				if (issueId) {
+					this.repositoryRouter
+						.getIssueRepositoryCache()
+						.set(issueId, repository.id);
+				}
+
+				// Post agent activity showing auto-matched routing
+				await this.postRepositorySelectionActivity(
+					webhook.agentSession.id,
+					repository.id,
+					repository.name,
+					routingMethod,
+				);
 			}
-
-			// Post agent activity showing auto-matched routing
-			await this.postRepositorySelectionActivity(
-				webhook.agentSession.id,
-				repository.id,
-				repository.name,
-				routingMethod,
-			);
+			// Note: "none" and "needs_selection" cases are handled above with early returns
+			// "no-repo" case will be implemented in future phase
 		}
 
 		if (!webhook.agentSession.issue) {
@@ -1650,7 +1654,7 @@ export class EdgeWorker extends EventEmitter {
 		// Initialize agent runner using shared logic
 		await this.initializeAgentRunner(
 			agentSession,
-			repository,
+			repository!,
 			guidance,
 			commentBody,
 		);

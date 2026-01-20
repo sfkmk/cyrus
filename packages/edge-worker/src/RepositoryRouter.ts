@@ -24,7 +24,8 @@ export type RepositoryRoutingResult =
 				| "workspace-fallback";
 	  }
 	| { type: "needs_selection"; workspaceRepos: RepositoryConfig[] }
-	| { type: "none" };
+	| { type: "none" }
+	| { type: "no-repo" }; // Repository-less mode for non-coding tasks
 
 /**
  * Pending repository selection data
