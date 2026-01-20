@@ -1575,89 +1575,150 @@ export class EdgeWorker extends EventEmitter {
 		webhook: AgentSessionCreatedWebhook,
 		repos: RepositoryConfig[],
 	): Promise<void> {
-		const issueId = webhook.agentSession?.issue?.id;
-
-		// Check the cache first, as the agentSessionCreated webhook may have been triggered by an @mention
-		// on an issue that already has an agentSession and an associated repository.
-		let repository: RepositoryConfig | null = null;
-		if (issueId) {
-			repository = this.getCachedRepository(issueId);
-			if (repository) {
-				console.log(
-					`[EdgeWorker] Using cached repository ${repository.name} for issue ${issueId}`,
-				);
-			}
-		}
-
-		// If not cached, perform routing logic
-		if (!repository) {
-			const routingResult =
-				await this.repositoryRouter.determineRepositoryForWebhook(
-					webhook,
-					repos,
-				);
-
-			if (routingResult.type === "none") {
-				if (process.env.CYRUS_WEBHOOK_DEBUG === "true") {
-					console.log(
-						`[EdgeWorker] No repository configured for webhook from workspace ${webhook.organizationId}`,
-					);
-				}
-				return;
-			}
-
-			// Handle needs_selection case
-			if (routingResult.type === "needs_selection") {
-				await this.repositoryRouter.elicitUserRepositorySelection(
-					webhook,
-					routingResult.workspaceRepos,
-				);
-				// Selection in progress - will be handled by handleRepositorySelectionResponse
-				return;
-			}
-
-			// Handle routing result
-			if (routingResult.type === "selected") {
-				repository = routingResult.repository;
-				const routingMethod = routingResult.routingMethod;
-
-				// Cache the repository for this issue
-				if (issueId) {
-					this.repositoryRouter
-						.getIssueRepositoryCache()
-						.set(issueId, repository.id);
-				}
-
-				// Post agent activity showing auto-matched routing
-				await this.postRepositorySelectionActivity(
-					webhook.agentSession.id,
-					repository.id,
-					repository.name,
-					routingMethod,
-				);
-			}
-			// Note: "none" and "needs_selection" cases are handled above with early returns
-			// "no-repo" case will be implemented in future phase
-		}
-
-		if (!webhook.agentSession.issue) {
+		if (!webhook.agentSession?.issue) {
 			console.warn("[EdgeWorker] Agent session created webhook missing issue");
 			return;
 		}
 
-		console.log(
-			`[EdgeWorker] Handling agent session created: ${webhook.agentSession.issue.identifier}`,
-		);
-		const { agentSession, guidance } = webhook;
-		const commentBody = agentSession.comment?.body;
+		const issueId = webhook.agentSession.issue.id;
+		const workspaceId = webhook.organizationId;
+		const issueIdentifier = webhook.agentSession.issue.identifier;
 
-		// Initialize agent runner using shared logic
-		await this.initializeAgentRunner(
-			agentSession,
-			repository!,
-			guidance,
-			commentBody,
+		console.log(
+			`[EdgeWorker] Handling agent session created: ${issueIdentifier}`,
 		);
+
+		// Step 1: Classify issue to determine if repository is needed
+		let fullIssue: Issue | null = null;
+		let needsRepository = true;
+
+		if (workspaceId && issueId) {
+			const issueTracker = this.getIssueTrackerForWorkspace(workspaceId);
+			if (issueTracker) {
+				try {
+					fullIssue = await issueTracker.fetchIssue(issueId);
+					if (fullIssue) {
+						console.log(
+							`[EdgeWorker] Classifying issue to determine repository requirements...`,
+						);
+
+						// Check for label overrides
+						const labels = await this.fetchIssueLabels(fullIssue);
+						const lowercaseLabels = labels.map((l) => l.toLowerCase());
+
+						// Determine if label override applies
+						const hasDebuggerLabel =
+							lowercaseLabels.includes("bug") ||
+							lowercaseLabels.includes("debugger");
+						const hasOrchestratorLabel =
+							lowercaseLabels.includes("orchestrator");
+
+						let procedureName: string;
+
+						if (hasDebuggerLabel) {
+							procedureName = "debugger-full";
+							console.log(
+								`[EdgeWorker] Using debugger-full procedure due to debugger label`,
+							);
+						} else if (hasOrchestratorLabel) {
+							procedureName = "orchestrator-full";
+							console.log(
+								`[EdgeWorker] Using orchestrator-full procedure due to orchestrator label`,
+							);
+						} else {
+							// AI routing
+							const issueDescription =
+								`${fullIssue.title}\n\n${fullIssue.description || ""}`.trim();
+							const routingDecision =
+								await this.procedureAnalyzer.determineRoutine(issueDescription);
+							procedureName = routingDecision.procedure.name;
+
+							console.log(
+								`[EdgeWorker] AI routing decision: ${routingDecision.classification} -> ${procedureName}`,
+							);
+						}
+
+						needsRepository =
+							this.procedureAnalyzer.procedureNeedsRepository(procedureName);
+						console.log(
+							`[EdgeWorker] Procedure "${procedureName}" needs repository: ${needsRepository}`,
+						);
+					}
+				} catch (error) {
+					console.error(`[EdgeWorker] Failed to classify issue:`, error);
+				}
+			}
+		}
+
+		// Step 2: Route based on classification
+		let repository: RepositoryConfig | null = null;
+
+		if (needsRepository) {
+			// Use existing routing logic
+			repository = this.getCachedRepository(issueId);
+			if (repository) {
+				console.log(`[EdgeWorker] Using cached repository ${repository.name}`);
+			} else {
+				const routingResult =
+					await this.repositoryRouter.determineRepositoryForWebhook(
+						webhook,
+						repos,
+					);
+
+				if (routingResult.type === "none") {
+					if (process.env.CYRUS_WEBHOOK_DEBUG === "true") {
+						console.log(
+							`[EdgeWorker] No repository configured for workspace ${workspaceId}`,
+						);
+					}
+					return;
+				}
+
+				if (routingResult.type === "needs_selection") {
+					await this.repositoryRouter.elicitUserRepositorySelection(
+						webhook,
+						routingResult.workspaceRepos,
+					);
+					return;
+				}
+
+				if (routingResult.type === "selected") {
+					repository = routingResult.repository;
+					const routingMethod = routingResult.routingMethod;
+
+					this.repositoryRouter
+						.getIssueRepositoryCache()
+						.set(issueId, repository.id);
+
+					await this.postRepositorySelectionActivity(
+						webhook.agentSession.id,
+						repository.id,
+						repository.name,
+						routingMethod,
+					);
+				}
+			}
+
+			if (!repository) {
+				console.error(
+					`[EdgeWorker] No repository found for issue that needs repository`,
+				);
+				return;
+			}
+
+			// Initialize with repository
+			const { agentSession, guidance } = webhook;
+			await this.initializeAgentRunner(
+				agentSession,
+				repository,
+				guidance,
+				agentSession.comment?.body,
+			);
+		} else {
+			// Repository-less mode
+			console.log(`[EdgeWorker] Repository-less mode for non-coding task`);
+			// TODO: Implement repository-less session
+		}
 	}
 
 	/**
