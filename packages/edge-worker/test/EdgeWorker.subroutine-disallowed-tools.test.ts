@@ -2,7 +2,7 @@
  * Tests for subroutine-level tool disabling functionality
  *
  * Verifies that summary subroutines (concise-summary, verbose-summary,
- * question-answer, plan-summary, etc.) properly disable all tools
+ * plan-summary, etc.) properly disable all tools
  * to prevent the agent from appearing to "hang" in Linear.
  */
 
@@ -10,6 +10,7 @@ import type { CyrusAgentSession } from "cyrus-core";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ProcedureAnalyzer } from "../src/procedures/ProcedureAnalyzer";
 import { PROCEDURES, SUBROUTINES } from "../src/procedures/registry";
+import type { SubroutineDefinition } from "../src/procedures/types";
 
 describe("EdgeWorker - Subroutine Tool Disabling", () => {
 	let procedureAnalyzer: ProcedureAnalyzer;
@@ -30,13 +31,6 @@ describe("EdgeWorker - Subroutine Tool Disabling", () => {
 
 		it("should have disallowAllTools: true configured for verbose-summary", () => {
 			const subroutine = SUBROUTINES.verboseSummary;
-			expect(subroutine.disallowAllTools).toBe(true);
-			expect(subroutine.singleTurn).toBe(true);
-			expect(subroutine.suppressThoughtPosting).toBe(true);
-		});
-
-		it("should have disallowAllTools: true configured for question-answer", () => {
-			const subroutine = SUBROUTINES.questionAnswer;
 			expect(subroutine.disallowAllTools).toBe(true);
 			expect(subroutine.singleTurn).toBe(true);
 			expect(subroutine.suppressThoughtPosting).toBe(true);
@@ -65,23 +59,41 @@ describe("EdgeWorker - Subroutine Tool Disabling", () => {
 
 		it("should NOT have disallowAllTools for non-summary subroutines", () => {
 			// Verify that regular subroutines don't have disallowAllTools
-			expect(SUBROUTINES.primary.disallowAllTools).toBeUndefined();
-			expect(SUBROUTINES.codingActivity.disallowAllTools).toBeUndefined();
-			expect(SUBROUTINES.verifications.disallowAllTools).toBeUndefined();
-			expect(SUBROUTINES.gitCommit.disallowAllTools).toBeUndefined();
-			expect(SUBROUTINES.ghPr.disallowAllTools).toBeUndefined();
-			expect(SUBROUTINES.changelogUpdate.disallowAllTools).toBeUndefined();
 			expect(
-				SUBROUTINES.questionInvestigation.disallowAllTools,
+				(SUBROUTINES.primary as SubroutineDefinition).disallowAllTools,
 			).toBeUndefined();
-			expect(SUBROUTINES.preparation.disallowAllTools).toBeUndefined();
+			expect(
+				(SUBROUTINES.codingActivity as SubroutineDefinition).disallowAllTools,
+			).toBeUndefined();
+			expect(
+				(SUBROUTINES.verifications as SubroutineDefinition).disallowAllTools,
+			).toBeUndefined();
+			expect(
+				(SUBROUTINES.gitCommit as SubroutineDefinition).disallowAllTools,
+			).toBeUndefined();
+			expect(
+				(SUBROUTINES.ghPr as SubroutineDefinition).disallowAllTools,
+			).toBeUndefined();
+			expect(
+				(SUBROUTINES.changelogUpdate as SubroutineDefinition).disallowAllTools,
+			).toBeUndefined();
+			expect(
+				(SUBROUTINES.questionInvestigation as SubroutineDefinition)
+					.disallowAllTools,
+			).toBeUndefined();
+			expect(
+				(SUBROUTINES.questionAnswer as SubroutineDefinition).disallowAllTools,
+			).toBeUndefined();
+			expect(
+				(SUBROUTINES.preparation as SubroutineDefinition).disallowAllTools,
+			).toBeUndefined();
 		});
 	});
 
 	describe("Procedure Integration", () => {
 		it("should expose disallowAllTools when at concise-summary subroutine in full-development procedure", () => {
 			const procedure = PROCEDURES["full-development"];
-			const session: CyrusAgentSession = {
+			const session = {
 				linearAgentActivitySessionId: "session-123",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -97,7 +109,7 @@ describe("EdgeWorker - Subroutine Tool Disabling", () => {
 				workspace: { path: "/test/workspace", isGitWorktree: false },
 				claudeSessionId: "claude-123",
 				metadata: {},
-			};
+			} as unknown as CyrusAgentSession;
 
 			procedureAnalyzer.initializeProcedureMetadata(session, procedure);
 
@@ -116,7 +128,7 @@ describe("EdgeWorker - Subroutine Tool Disabling", () => {
 
 		it("should expose disallowAllTools when at verbose-summary subroutine", () => {
 			// Create a custom procedure with verbose-summary for testing
-			const session: CyrusAgentSession = {
+			const session = {
 				linearAgentActivitySessionId: "session-456",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -138,7 +150,7 @@ describe("EdgeWorker - Subroutine Tool Disabling", () => {
 						subroutineHistory: [],
 					},
 				},
-			};
+			} as unknown as CyrusAgentSession;
 
 			// Manually register a procedure with verbose-summary
 			procedureAnalyzer.registerProcedure({
@@ -152,39 +164,9 @@ describe("EdgeWorker - Subroutine Tool Disabling", () => {
 			expect(currentSubroutine?.disallowAllTools).toBe(true);
 		});
 
-		it("should expose disallowAllTools for question-answer in simple-question procedure", () => {
-			const procedure = PROCEDURES["simple-question"];
-			const session: CyrusAgentSession = {
-				linearAgentActivitySessionId: "session-789",
-				type: "comment_thread" as const,
-				status: "active" as const,
-				context: "comment_thread" as const,
-				createdAt: Date.now(),
-				updatedAt: Date.now(),
-				issueId: "issue-789",
-				issue: {
-					id: "issue-789",
-					identifier: "TEST-3",
-					title: "Test Question",
-				},
-				workspace: { path: "/test/workspace", isGitWorktree: false },
-				claudeSessionId: "claude-789",
-				metadata: {},
-			};
-
-			procedureAnalyzer.initializeProcedureMetadata(session, procedure);
-
-			// simple-question: question-investigation → question-answer
-			procedureAnalyzer.advanceToNextSubroutine(session, "claude-789"); // Move to question-answer
-
-			const currentSubroutine = procedureAnalyzer.getCurrentSubroutine(session);
-			expect(currentSubroutine?.name).toBe("question-answer");
-			expect(currentSubroutine?.disallowAllTools).toBe(true);
-		});
-
 		it("should expose disallowAllTools for plan-summary in plan-mode procedure", () => {
 			const procedure = PROCEDURES["plan-mode"];
-			const session: CyrusAgentSession = {
+			const session = {
 				linearAgentActivitySessionId: "session-101",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -200,7 +182,7 @@ describe("EdgeWorker - Subroutine Tool Disabling", () => {
 				workspace: { path: "/test/workspace", isGitWorktree: false },
 				claudeSessionId: "claude-101",
 				metadata: {},
-			};
+			} as unknown as CyrusAgentSession;
 
 			procedureAnalyzer.initializeProcedureMetadata(session, procedure);
 
@@ -214,7 +196,7 @@ describe("EdgeWorker - Subroutine Tool Disabling", () => {
 
 		it("should NOT expose disallowAllTools for non-summary subroutines", () => {
 			const procedure = PROCEDURES["full-development"];
-			const session: CyrusAgentSession = {
+			const session = {
 				linearAgentActivitySessionId: "session-202",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -230,7 +212,7 @@ describe("EdgeWorker - Subroutine Tool Disabling", () => {
 				workspace: { path: "/test/workspace", isGitWorktree: false },
 				claudeSessionId: "claude-202",
 				metadata: {},
-			};
+			} as unknown as CyrusAgentSession;
 
 			procedureAnalyzer.initializeProcedureMetadata(session, procedure);
 
@@ -270,7 +252,7 @@ describe("EdgeWorker - Subroutine Tool Disabling", () => {
 	describe("Type Definitions", () => {
 		it("should support disallowAllTools in SubroutineDefinition type", () => {
 			// This is a compile-time test - if this compiles, the type supports disallowAllTools
-			const testSubroutine: typeof SUBROUTINES.conciseSummary = {
+			const testSubroutine: SubroutineDefinition = {
 				name: "test-subroutine",
 				promptPath: "test/path.md",
 				singleTurn: true,

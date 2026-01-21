@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProcedureAnalyzer } from "../src/procedures/ProcedureAnalyzer";
 import { PROCEDURES, SUBROUTINES } from "../src/procedures/registry";
+import type { SubroutineDefinition } from "../src/procedures/types";
 
 describe("EdgeWorker - Procedure Routing", () => {
 	let procedureAnalyzer: ProcedureAnalyzer;
@@ -154,28 +155,38 @@ describe("EdgeWorker - Procedure Routing", () => {
 		});
 
 		it("should NOT have suppressThoughtPosting on primary subroutine", () => {
-			expect(SUBROUTINES.primary.suppressThoughtPosting).toBeUndefined();
+			expect(
+				(SUBROUTINES.primary as SubroutineDefinition).suppressThoughtPosting,
+			).toBeUndefined();
 		});
 
 		it("should NOT have suppressThoughtPosting on verifications subroutine", () => {
-			expect(SUBROUTINES.verifications.suppressThoughtPosting).toBeUndefined();
+			expect(
+				(SUBROUTINES.verifications as SubroutineDefinition)
+					.suppressThoughtPosting,
+			).toBeUndefined();
 		});
 
 		it("should NOT have suppressThoughtPosting on git-commit subroutine", () => {
-			expect(SUBROUTINES.gitCommit.suppressThoughtPosting).toBeUndefined();
+			expect(
+				(SUBROUTINES.gitCommit as SubroutineDefinition).suppressThoughtPosting,
+			).toBeUndefined();
 		});
 
 		it("should NOT have suppressThoughtPosting on gh-pr subroutine", () => {
-			expect(SUBROUTINES.ghPr.suppressThoughtPosting).toBeUndefined();
+			expect(
+				(SUBROUTINES.ghPr as SubroutineDefinition).suppressThoughtPosting,
+			).toBeUndefined();
 		});
 
 		it("should NOT have suppressThoughtPosting on changelog-update subroutine", () => {
 			expect(
-				SUBROUTINES.changelogUpdate.suppressThoughtPosting,
+				(SUBROUTINES.changelogUpdate as SubroutineDefinition)
+					.suppressThoughtPosting,
 			).toBeUndefined();
 		});
 
-		it("should suppress thoughts/actions but not responses during question-answer", async () => {
+		it("should NOT suppress thoughts/actions during question-answer", async () => {
 			const session = { metadata: {} } as any;
 			const simpleQuestionProcedure = PROCEDURES["simple-question"];
 
@@ -192,7 +203,7 @@ describe("EdgeWorker - Procedure Routing", () => {
 			const currentSubroutine = procedureAnalyzer.getCurrentSubroutine(session);
 
 			expect(currentSubroutine?.name).toBe("question-answer");
-			expect(currentSubroutine?.suppressThoughtPosting).toBe(true);
+			expect(currentSubroutine?.suppressThoughtPosting).toBeUndefined();
 		});
 
 		it("should suppress thoughts/actions but not responses during concise-summary in full-development", async () => {

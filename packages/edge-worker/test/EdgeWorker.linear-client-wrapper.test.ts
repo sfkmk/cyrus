@@ -69,6 +69,9 @@ describe("EdgeWorker LinearClient Wrapper", () => {
 			cyrusHome: "/test/.cyrus",
 			serverPort: 3456,
 			serverHost: "localhost",
+			linearToken: "test_token",
+			linearWorkspaceId: "workspace-123",
+			linearRefreshToken: "refresh_token",
 		};
 
 		// Mock environment variables
@@ -133,6 +136,7 @@ describe("EdgeWorker LinearClient Wrapper", () => {
 		it("should not configure token refresh without refresh token", async () => {
 			// Setup config without refresh token
 			mockConfig.repositories[0].linearRefreshToken = undefined;
+			mockConfig.linearRefreshToken = undefined;
 			edgeWorker = new EdgeWorker(mockConfig);
 
 			// The issueTracker should be created but without OAuth config

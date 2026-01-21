@@ -280,6 +280,29 @@ export class AgentSessionManager extends EventEmitter {
 			usage: resultMessage.usage,
 		});
 
+		const currentSubroutine =
+			this.procedureAnalyzer?.getCurrentSubroutine(session);
+		const shouldFallbackResponse =
+			currentSubroutine?.singleTurn &&
+			resultMessage.subtype === "error_max_turns" &&
+			!resultMessage.is_error;
+		if (shouldFallbackResponse) {
+			const fallbackContent = this.getFallbackResponseContent(
+				linearAgentActivitySessionId,
+			);
+			const fallbackResult: SDKResultMessage = {
+				...resultMessage,
+				subtype: "success",
+				result: fallbackContent,
+			};
+			await this.handleProcedureCompletion(
+				session,
+				linearAgentActivitySessionId,
+				fallbackResult,
+			);
+			return;
+		}
+
 		// Handle result using procedure routing system
 		if ("result" in resultMessage && resultMessage.result) {
 			await this.handleProcedureCompletion(
@@ -288,6 +311,36 @@ export class AgentSessionManager extends EventEmitter {
 				resultMessage,
 			);
 		}
+	}
+
+	private getFallbackResponseContent(
+		linearAgentActivitySessionId: string,
+	): string {
+		const entries = this.entries.get(linearAgentActivitySessionId) || [];
+		for (let index = entries.length - 1; index >= 0; index -= 1) {
+			const entry = entries[index];
+			if (!entry) {
+				continue;
+			}
+			if (entry.type !== "assistant") {
+				continue;
+			}
+			if (!entry.metadata?.toolUseId) {
+				const content = entry.content?.trim();
+				if (content) {
+					return content;
+				}
+			}
+			const toolInput = entry.metadata?.toolInput;
+			if (toolInput && typeof toolInput === "object" && "body" in toolInput) {
+				const body = toolInput.body;
+				if (typeof body === "string" && body.trim()) {
+					return body.trim();
+				}
+			}
+		}
+
+		return "No response generated before max turns were exceeded.";
 	}
 
 	/**

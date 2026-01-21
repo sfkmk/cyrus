@@ -156,6 +156,9 @@ describe("SelfAuthCommand", () => {
 			mocks.mockReadFileSync.mockImplementation(() => {
 				throw new Error("ENOENT: no such file or directory");
 			});
+			mocks.mockFastifyInstance.listen.mockRejectedValue(
+				new Error("listen failed"),
+			);
 
 			await expect(command.execute([])).rejects.toThrow("process.exit called");
 			expect(mockExit).toHaveBeenCalledWith(1);
@@ -167,6 +170,9 @@ describe("SelfAuthCommand", () => {
 			process.env.CYRUS_BASE_URL = "https://example.com";
 
 			mocks.mockReadFileSync.mockReturnValue("invalid json{");
+			mocks.mockFastifyInstance.listen.mockRejectedValue(
+				new Error("listen failed"),
+			);
 
 			await expect(command.execute([])).rejects.toThrow("process.exit called");
 			expect(mockExit).toHaveBeenCalledWith(1);
@@ -402,12 +408,11 @@ describe("SelfAuthCommand", () => {
 			process.env.CYRUS_BASE_URL = "https://example.com";
 		});
 
-		it("should update repositories matching workspace ID", async () => {
+		it("should store workspace credentials and normalize repositories", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
 					repositories: [
 						{ id: "repo-1", linearWorkspaceId: "ws-123", linearToken: "old" },
-						{ id: "repo-2", linearWorkspaceId: "ws-456", linearToken: "other" },
 						{ id: "repo-3", linearWorkspaceId: "ws-123", linearToken: "old" },
 					],
 				}),
@@ -460,15 +465,18 @@ describe("SelfAuthCommand", () => {
 				mocks.mockWriteFileSync.mock.calls[0][1],
 			);
 
-			// repos with ws-123 should be updated
-			expect(writtenConfig.repositories[0].linearToken).toBe("lin_oauth_new");
-			expect(writtenConfig.repositories[0].linearRefreshToken).toBe(
-				"refresh_new",
-			);
-			expect(writtenConfig.repositories[2].linearToken).toBe("lin_oauth_new");
+			expect(writtenConfig.linearToken).toBe("lin_oauth_new");
+			expect(writtenConfig.linearRefreshToken).toBe("refresh_new");
+			expect(writtenConfig.linearWorkspaceId).toBe("ws-123");
+			expect(writtenConfig.linearWorkspaceName).toBe("Workspace");
+			expect(writtenConfig.defaultModel).toBe("sonnet");
+			expect(writtenConfig.defaultFallbackModel).toBe("sonnet");
 
-			// repo with ws-456 should NOT be updated
-			expect(writtenConfig.repositories[1].linearToken).toBe("other");
+			expect(writtenConfig.repositories[0].linearWorkspaceId).toBe("ws-123");
+			expect(writtenConfig.repositories[0].linearWorkspaceName).toBe(
+				"Workspace",
+			);
+			expect(writtenConfig.repositories[0].linearToken).toBeUndefined();
 		});
 
 		it("should update repositories with empty workspace ID", async () => {
@@ -476,7 +484,7 @@ describe("SelfAuthCommand", () => {
 				JSON.stringify({
 					repositories: [
 						{ id: "repo-1", linearWorkspaceId: "", linearToken: "" },
-						{ id: "repo-2", linearWorkspaceId: "ws-456", linearToken: "keep" },
+						{ id: "repo-2", linearWorkspaceId: "ws-new", linearToken: "keep" },
 					],
 				}),
 			);
@@ -525,15 +533,66 @@ describe("SelfAuthCommand", () => {
 				mocks.mockWriteFileSync.mock.calls[0][1],
 			);
 
+			expect(writtenConfig.linearToken).toBe("lin_oauth_new");
+			expect(writtenConfig.linearWorkspaceId).toBe("ws-new");
+			expect(writtenConfig.linearWorkspaceName).toBe("New Workspace");
+			expect(writtenConfig.defaultModel).toBe("sonnet");
+			expect(writtenConfig.defaultFallbackModel).toBe("sonnet");
+
 			// repo with empty workspace should be updated with new workspace
-			expect(writtenConfig.repositories[0].linearToken).toBe("lin_oauth_new");
 			expect(writtenConfig.repositories[0].linearWorkspaceId).toBe("ws-new");
 			expect(writtenConfig.repositories[0].linearWorkspaceName).toBe(
 				"New Workspace",
 			);
+			expect(writtenConfig.repositories[0].linearToken).toBeUndefined();
+		});
 
-			// repo with different workspace should NOT be updated
-			expect(writtenConfig.repositories[1].linearToken).toBe("keep");
+		it("should error when repositories belong to another workspace", async () => {
+			mocks.mockReadFileSync.mockReturnValue(
+				JSON.stringify({
+					repositories: [{ id: "repo-1", linearWorkspaceId: "ws-999" }],
+				}),
+			);
+
+			let routeHandler: Function;
+			mocks.mockFastifyInstance.get.mockImplementation(
+				(_path: string, handler: Function) => {
+					routeHandler = handler;
+				},
+			);
+			mocks.mockFastifyInstance.listen.mockImplementation(async () => {
+				setTimeout(async () => {
+					const mockRequest = { query: { code: "code" } };
+					const mockReply = {
+						type: vi.fn().mockReturnThis(),
+						code: vi.fn().mockReturnThis(),
+						send: vi.fn().mockReturnThis(),
+					};
+					await routeHandler(mockRequest, mockReply);
+				}, 10);
+			});
+
+			mocks.mockFetch.mockResolvedValueOnce({
+				ok: true,
+				json: () =>
+					Promise.resolve({
+						access_token: "lin_oauth_new",
+						refresh_token: "refresh_new",
+					}),
+			});
+
+			const { LinearClient } = await import("@linear/sdk");
+			(LinearClient as any).mockImplementation(() => ({
+				viewer: Promise.resolve({
+					organization: Promise.resolve({
+						id: "ws-123",
+						name: "Workspace",
+					}),
+				}),
+			}));
+
+			await expect(command.execute([])).rejects.toThrow("process.exit called");
+			expect(mockExit).toHaveBeenCalledWith(1);
 		});
 	});
 });

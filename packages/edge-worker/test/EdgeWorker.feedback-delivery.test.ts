@@ -1,11 +1,11 @@
 import { LinearClient } from "@linear/sdk";
 import { ClaudeRunner, createCyrusToolsServer } from "cyrus-claude-runner";
+import type { EdgeWorkerConfig, RepositoryConfig } from "cyrus-core";
 import { LinearEventTransport } from "cyrus-linear-event-transport";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSessionManager } from "../src/AgentSessionManager.js";
 import { EdgeWorker } from "../src/EdgeWorker.js";
 import { SharedApplicationServer } from "../src/SharedApplicationServer.js";
-import type { EdgeWorkerConfig, RepositoryConfig } from "../src/types.js";
 
 // Mock all dependencies
 vi.mock("fs/promises");
@@ -157,6 +157,8 @@ describe("EdgeWorker - Feedback Delivery", () => {
 		mockConfig = {
 			proxyUrl: "http://localhost:3000",
 			cyrusHome: "/tmp/test-cyrus-home",
+			linearToken: "test-token",
+			linearWorkspaceId: "test-workspace",
 			repositories: [mockRepository],
 			handlers: {
 				createWorkspace: vi.fn().mockResolvedValue({

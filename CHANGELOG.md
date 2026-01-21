@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Repository-less mode for general tasks** - Cyrus can now handle non-coding tasks (questions, research, planning) without requiring a git repository. Issues classified as "question" or "plan-mode" are processed in isolated workspaces (`~/.cyrus/general-tasks/{issue-identifier}`) with simplified tool access. Workspace-level Linear token configuration enables repository-less sessions. ([CYPACK-XXX](https://linear.app/ceedar/issue/CYPACK-XXX))
+- **Repository-less follow-up prompts** - General task sessions now accept follow-up prompts in the same thread, with streaming support when available and consistent acknowledgments in Linear.
+
+### Changed
+- **Classify-first webhook flow** - Webhook handler now fetches issue details and classifies the request BEFORE determining repository requirements. This enables proper routing to repository-less mode for non-coding tasks.
+
 ## [0.2.15] - 2026-01-16
 
 ### Added

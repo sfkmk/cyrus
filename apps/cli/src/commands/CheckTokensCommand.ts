@@ -45,17 +45,25 @@ export class CheckTokensCommand extends BaseCommand {
 
 		const config = this.app.config.load();
 
-		console.log("Checking Linear tokens...\n");
+		const workspaceId = config.linearWorkspaceId;
+		const workspaceName = config.linearWorkspaceName || workspaceId;
+		const token = config.linearToken;
 
-		for (const repo of config.repositories) {
-			process.stdout.write(`${repo.name} (${repo.linearWorkspaceName}): `);
-			const result = await checkLinearToken(repo.linearToken);
+		if (!workspaceId || !token) {
+			this.logError(
+				"No Linear workspace credentials found. Run 'cyrus self-auth' first.",
+			);
+			process.exit(1);
+		}
 
-			if (result.valid) {
-				console.log("✅ Valid");
-			} else {
-				console.log(`❌ Invalid - ${result.error}`);
-			}
+		console.log("Checking Linear workspace token...\n");
+		process.stdout.write(`${workspaceName || workspaceId}: `);
+		const result = await checkLinearToken(token);
+
+		if (result.valid) {
+			console.log("✅ Valid");
+		} else {
+			console.log(`❌ Invalid - ${result.error}`);
 		}
 	}
 }

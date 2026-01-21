@@ -1,5 +1,6 @@
-# runtime stuff
-cyrus-data/
+# testing stuff
+devdata/
+.cyrus/
 
 # Dependency directories
 node_modules/

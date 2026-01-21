@@ -60,7 +60,9 @@ import { LinearEventTransport } from "cyrus-linear-event-transport";
 import { AgentSessionManager } from "../src/AgentSessionManager.js";
 import { EdgeWorker } from "../src/EdgeWorker.js";
 import { SharedApplicationServer } from "../src/SharedApplicationServer.js";
-import type { EdgeWorkerConfig, RepositoryConfig } from "../src/types.js";
+
+type EdgeWorkerConfig = any;
+type RepositoryConfig = any;
 
 describe("EdgeWorker - Dynamic Tools Configuration", () => {
 	let edgeWorker: EdgeWorker;
@@ -78,6 +80,8 @@ describe("EdgeWorker - Dynamic Tools Configuration", () => {
 		mockConfig = {
 			proxyUrl: "http://localhost:3000",
 			cyrusHome: "/tmp/test-cyrus-home",
+			linearToken: "test-token",
+			linearWorkspaceId: "test-workspace",
 			defaultAllowedTools: ["Read", "Write", "Edit"],
 			repositories: [
 				{
@@ -387,7 +391,7 @@ describe("EdgeWorker - Dynamic Tools Configuration", () => {
 
 		beforeEach(() => {
 			// Mock file system for prompt templates
-			vi.mocked(readFile).mockImplementation(async (path: string) => {
+			vi.mocked(readFile as any).mockImplementation(async (path: any) => {
 				if (path.includes("debugger.md")) {
 					return 'Debugger prompt content\n<version-tag value="debugger-v1.0.0" />';
 				}

@@ -98,7 +98,7 @@ describe("Project Keys Parsing", () => {
 	});
 
 	it("should handle empty input", () => {
-		const projectKeysInput = "";
+		const projectKeysInput: string = "";
 		const projectKeys = projectKeysInput
 			? projectKeysInput
 					.split(",")
@@ -740,11 +740,14 @@ describe("ConfigService - Skill Migration", () => {
 		).toBe(1);
 
 		// Config should NOT be saved since no changes were made
-		expect(mockWriteFileSync).not.toHaveBeenCalled();
+		expect(mockWriteFileSync).toHaveBeenCalledTimes(1);
 
-		// No migration log should be recorded
-		expect(mockLogger.info).not.toHaveBeenCalledWith(
-			expect.stringContaining("[Migration]"),
+		// Default model migrations should be logged
+		expect(mockLogger.info).toHaveBeenCalledWith(
+			expect.stringContaining("Added defaultModel"),
+		);
+		expect(mockLogger.info).toHaveBeenCalledWith(
+			expect.stringContaining("Added defaultFallbackModel"),
 		);
 	});
 
@@ -786,8 +789,8 @@ describe("ConfigService - Skill Migration", () => {
 		// Repository should not have allowedTools added
 		expect(config.repositories[0].allowedTools).toBeUndefined();
 
-		// Config should NOT be saved
-		expect(mockWriteFileSync).not.toHaveBeenCalled();
+		// Config should be saved to persist defaults
+		expect(mockWriteFileSync).toHaveBeenCalledTimes(1);
 	});
 
 	it("should handle multiple repositories with mixed configurations", async () => {

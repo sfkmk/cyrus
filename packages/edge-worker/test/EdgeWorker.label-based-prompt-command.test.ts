@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { LinearClient } from "@linear/sdk";
 import { ClaudeRunner } from "cyrus-claude-runner";
-import type { LinearAgentSessionCreatedWebhook } from "cyrus-core";
 import {
 	isAgentSessionCreatedWebhook,
 	isAgentSessionPromptedWebhook,
@@ -11,7 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSessionManager } from "../src/AgentSessionManager.js";
 import { EdgeWorker } from "../src/EdgeWorker.js";
 import { SharedApplicationServer } from "../src/SharedApplicationServer.js";
-import type { EdgeWorkerConfig, RepositoryConfig } from "../src/types.js";
+
+type LinearAgentSessionCreatedWebhook = any;
+type EdgeWorkerConfig = any;
+type RepositoryConfig = any;
 
 // Mock fs/promises
 vi.mock("fs/promises", () => ({
@@ -203,6 +205,8 @@ Issue: {{issue_identifier}}`;
 		mockConfig = {
 			proxyUrl: "http://localhost:3000",
 			cyrusHome: "/tmp/test-cyrus-home",
+			linearToken: "test-token",
+			linearWorkspaceId: "test-workspace",
 			repositories: [mockRepository],
 			handlers: {
 				createWorkspace: vi.fn().mockResolvedValue({

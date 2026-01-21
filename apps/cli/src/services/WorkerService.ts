@@ -195,16 +195,22 @@ export class WorkerService {
 			version: this.version,
 			repositories,
 			cyrusHome: this.cyrusHome,
+			linearToken: edgeConfig.linearToken,
+			linearRefreshToken: edgeConfig.linearRefreshToken,
+			linearWorkspaceId: edgeConfig.linearWorkspaceId,
+			linearWorkspaceName: edgeConfig.linearWorkspaceName,
 			defaultAllowedTools:
 				process.env.ALLOWED_TOOLS?.split(",").map((t) => t.trim()) || [],
 			defaultDisallowedTools:
 				process.env.DISALLOWED_TOOLS?.split(",").map((t) => t.trim()) ||
 				undefined,
 			// Model configuration: environment variables take precedence over config file
-			defaultModel: process.env.CYRUS_DEFAULT_MODEL || edgeConfig.defaultModel,
+			defaultModel:
+				process.env.CYRUS_DEFAULT_MODEL || edgeConfig.defaultModel || "sonnet",
 			defaultFallbackModel:
 				process.env.CYRUS_DEFAULT_FALLBACK_MODEL ||
-				edgeConfig.defaultFallbackModel,
+				edgeConfig.defaultFallbackModel ||
+				"sonnet",
 			webhookBaseUrl: process.env.CYRUS_BASE_URL,
 			serverPort: parsePort(process.env.CYRUS_SERVER_PORT, DEFAULT_SERVER_PORT),
 			serverHost: isExternalHost ? "0.0.0.0" : "localhost",

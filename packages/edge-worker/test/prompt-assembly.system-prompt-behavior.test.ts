@@ -24,7 +24,7 @@ describe("Prompt Assembly - System Prompt Behavior", () => {
 			description: "Example task",
 		};
 
-		const repository = {
+		const repository: any = {
 			id: "repo-uuid-4567-8901-23de-f12345678901",
 			path: "/test/repo",
 		};
@@ -74,11 +74,12 @@ No comments yet.
 
 	it("should return label-based system prompt without shared instructions", async () => {
 		// Create repository with labelPrompts configuration
-		const repository = {
+		const repository: any = {
 			id: "repo-uuid-5678-9012-34ef-123456789012",
 			repositoryPath: "/test/repo",
 			workspaceBaseDir: "/test/workspace",
 			linearToken: "test-token-123", // Mock token for testing
+			linearWorkspaceId: "test-workspace",
 			labelPrompts: {
 				builder: ["feature", "enhancement"],
 				debugger: ["bug", "hotfix"],
@@ -164,11 +165,12 @@ Build the payment integration
 	it("should load orchestrator system prompt even without labelPrompts configured (hardcoded rule)", async () => {
 		// Repository WITHOUT labelPrompts configured - simulates the CYHOST-501 scenario
 		// where the 'Orchestrator' label is present but no labelPrompts config exists
-		const repository = {
+		const repository: any = {
 			id: "repo-uuid-6789-0123-45ab-cdef12345678",
 			repositoryPath: "/test/repo",
 			workspaceBaseDir: "/test/workspace",
 			linearToken: "test-token-123",
+			linearWorkspaceId: "test-workspace",
 			// Note: NO labelPrompts configured!
 		};
 
@@ -247,11 +249,12 @@ Orchestrate this task
 	it("should load orchestrator system prompt when labelPrompts exists but without orchestrator entry (hardcoded rule)", async () => {
 		// Repository WITH labelPrompts configured but WITHOUT orchestrator - simulates cyrus-hosted scenario
 		// where labelPrompts has builder/debugger/scoper but NOT orchestrator
-		const repository = {
+		const repository: any = {
 			id: "repo-uuid-7890-1234-56cd-ef0123456789",
 			repositoryPath: "/test/repo",
 			workspaceBaseDir: "/test/workspace",
 			linearToken: "test-token-123",
+			linearWorkspaceId: "test-workspace",
 			labelPrompts: {
 				// Has other entries but NOT orchestrator
 				debugger: ["Bug"],

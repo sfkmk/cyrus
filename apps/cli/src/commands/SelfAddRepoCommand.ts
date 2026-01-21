@@ -17,8 +17,6 @@ import { BaseCommand } from "./ICommand.js";
 interface WorkspaceCredentials {
 	id: string;
 	name: string;
-	token: string;
-	refreshToken?: string;
 }
 
 /**
@@ -57,7 +55,6 @@ export class SelfAddRepoCommand extends BaseCommand {
 
 	async execute(args: string[]): Promise<void> {
 		let url = args[0];
-		const workspaceName = args[1];
 
 		try {
 			// Load config
@@ -99,62 +96,19 @@ export class SelfAddRepoCommand extends BaseCommand {
 				process.exit(1);
 			}
 
-			// Find workspaces with Linear credentials
-			const workspaces = new Map<string, WorkspaceCredentials>();
-			for (const repo of config.repositories) {
-				if (
-					repo.linearWorkspaceId &&
-					repo.linearToken &&
-					!workspaces.has(repo.linearWorkspaceId)
-				) {
-					workspaces.set(repo.linearWorkspaceId, {
-						id: repo.linearWorkspaceId,
-						name: repo.linearWorkspaceName || repo.linearWorkspaceId,
-						token: repo.linearToken,
-						refreshToken: repo.linearRefreshToken,
-					});
-				}
-			}
-
-			if (workspaces.size === 0) {
+			const workspaceId = config.linearWorkspaceId;
+			const workspaceName = config.linearWorkspaceName || workspaceId;
+			if (!workspaceId || !config.linearToken) {
 				this.logError(
-					"No Linear credentials found. Run 'cyrus self-auth' first.",
+					"No Linear workspace credentials found. Run 'cyrus self-auth' first.",
 				);
 				process.exit(1);
 			}
 
-			// Get workspace
-			let selectedWorkspace: WorkspaceCredentials;
-			const workspaceList = Array.from(workspaces.values());
-
-			if (workspaceList.length === 1) {
-				// Safe: we checked length === 1 above
-				selectedWorkspace = workspaceList[0]!;
-			} else if (workspaceName) {
-				const foundWorkspace = workspaceList.find(
-					(w) => w.name === workspaceName,
-				);
-				if (!foundWorkspace) {
-					this.logError(`Workspace '${workspaceName}' not found`);
-					process.exit(1);
-				}
-				selectedWorkspace = foundWorkspace;
-			} else {
-				console.log("\nAvailable workspaces:");
-				workspaceList.forEach((w, i) => {
-					console.log(`  ${i + 1}. ${w.name}`);
-				});
-				const choice = await this.prompt(
-					`Select workspace [1-${workspaceList.length}]: `,
-				);
-				const idx = parseInt(choice, 10) - 1;
-				if (idx < 0 || idx >= workspaceList.length) {
-					this.logError("Invalid selection");
-					process.exit(1);
-				}
-				// Safe: we validated idx is within bounds above
-				selectedWorkspace = workspaceList[idx]!;
-			}
+			const selectedWorkspace: WorkspaceCredentials = {
+				id: workspaceId,
+				name: workspaceName || workspaceId,
+			};
 
 			// Clone the repo
 			const repositoryPath = resolve(this.app.cyrusHome, "repos", repoName);
@@ -182,8 +136,6 @@ export class SelfAddRepoCommand extends BaseCommand {
 				workspaceBaseDir: resolve(this.app.cyrusHome, DEFAULT_WORKTREES_DIR),
 				linearWorkspaceId: selectedWorkspace.id,
 				linearWorkspaceName: selectedWorkspace.name,
-				linearToken: selectedWorkspace.token,
-				linearRefreshToken: selectedWorkspace.refreshToken,
 				isActive: true,
 			});
 

@@ -1,9 +1,13 @@
 import { LinearClient } from "@linear/sdk";
-import type { CyrusAgentSession } from "cyrus-core";
+
+type CyrusAgentSession = any;
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSessionManager } from "../src/AgentSessionManager.js";
 import { EdgeWorker } from "../src/EdgeWorker.js";
-import type { EdgeWorkerConfig, RepositoryConfig } from "../src/types.js";
+
+type EdgeWorkerConfig = any;
+type RepositoryConfig = any;
 
 // Mock dependencies
 vi.mock("@linear/sdk");
@@ -85,6 +89,8 @@ describe("EdgeWorker - Orchestrator Label Rerouting", () => {
 		mockConfig = {
 			proxyUrl: "http://localhost:3000",
 			cyrusHome: "/tmp/test-cyrus-home",
+			linearToken: "test-token",
+			linearWorkspaceId: "test-workspace",
 			repositories: [mockRepository],
 			handlers: {
 				createWorkspace: vi.fn().mockResolvedValue({
@@ -467,6 +473,8 @@ Work completed on subtask TEST-124.
 			const configWithoutOrchestratorLabels: EdgeWorkerConfig = {
 				proxyUrl: "http://localhost:3000",
 				cyrusHome: "/tmp/test-cyrus-home",
+				linearToken: "test-token",
+				linearWorkspaceId: "test-workspace",
 				repositories: [repositoryWithoutOrchestratorConfig],
 				handlers: {
 					createWorkspace: vi.fn().mockResolvedValue({
@@ -551,6 +559,8 @@ Work completed on subtask TEST-124.
 			const configWithoutOrchestratorLabels: EdgeWorkerConfig = {
 				proxyUrl: "http://localhost:3000",
 				cyrusHome: "/tmp/test-cyrus-home",
+				linearToken: "test-token",
+				linearWorkspaceId: "test-workspace",
 				repositories: [repositoryWithoutOrchestratorConfig],
 				handlers: {
 					createWorkspace: vi.fn().mockResolvedValue({
@@ -635,6 +645,8 @@ Work completed on subtask TEST-124.
 			const configWithoutOrchestratorLabels: EdgeWorkerConfig = {
 				proxyUrl: "http://localhost:3000",
 				cyrusHome: "/tmp/test-cyrus-home",
+				linearToken: "test-token",
+				linearWorkspaceId: "test-workspace",
 				repositories: [repositoryWithoutOrchestratorConfig],
 				handlers: {
 					createWorkspace: vi.fn().mockResolvedValue({

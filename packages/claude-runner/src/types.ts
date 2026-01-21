@@ -24,6 +24,7 @@ export interface ClaudeRunnerConfig {
 	workingDirectory?: string;
 	allowedTools?: string[];
 	disallowedTools?: string[];
+	disallowAllTools?: boolean;
 	allowedDirectories?: string[];
 	resumeSessionId?: string; // Session ID to resume from previous Claude session
 	workspaceName?: string;

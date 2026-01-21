@@ -1,4 +1,3 @@
-import type { CyrusAgentSession } from "cyrus-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSessionManager } from "../src/AgentSessionManager";
 import { ProcedureAnalyzer } from "../src/procedures/ProcedureAnalyzer";
@@ -43,7 +42,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 			const fullDevProcedure = PROCEDURES["full-development"];
 
 			// Step 2: EdgeWorker creates session and initializes procedure metadata
-			const session: CyrusAgentSession = {
+			const session = {
 				linearAgentActivitySessionId: "session-123",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -59,7 +58,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 				workspace: { path: "/test/workspace", isGitWorktree: false },
 				claudeSessionId: "claude-123",
 				metadata: {},
-			};
+			} as any;
 
 			procedureAnalyzer.initializeProcedureMetadata(session, fullDevProcedure);
 
@@ -161,7 +160,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 			const docEditProcedure = PROCEDURES["documentation-edit"];
 
 			// Step 2: Create and initialize session
-			const session: CyrusAgentSession = {
+			const session = {
 				linearAgentActivitySessionId: "session-456",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -177,7 +176,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 				workspace: { path: "/test/workspace", isGitWorktree: false },
 				claudeSessionId: "claude-456",
 				metadata: {},
-			};
+			} as any;
 
 			procedureAnalyzer.initializeProcedureMetadata(session, docEditProcedure);
 
@@ -224,7 +223,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 			const simpleQuestionProcedure = PROCEDURES["simple-question"];
 
 			// Step 2: Create and initialize session
-			const session: CyrusAgentSession = {
+			const session = {
 				linearAgentActivitySessionId: "session-789",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -240,7 +239,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 				workspace: { path: "/test/workspace", isGitWorktree: false },
 				claudeSessionId: "claude-789",
 				metadata: {},
-			};
+			} as any;
 
 			procedureAnalyzer.initializeProcedureMetadata(
 				session,
@@ -252,14 +251,14 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 			expect(currentSubroutine?.name).toBe("question-investigation");
 			expect(currentSubroutine?.suppressThoughtPosting).toBeUndefined();
 
-			// Step 4: Advance to question-answer (WITH suppression)
+			// Step 4: Advance to question-answer
 			let nextSubroutine = procedureAnalyzer.getNextSubroutine(session);
 			expect(nextSubroutine?.name).toBe("question-answer");
 			procedureAnalyzer.advanceToNextSubroutine(session, "claude-789");
 
 			currentSubroutine = procedureAnalyzer.getCurrentSubroutine(session);
 			expect(currentSubroutine?.name).toBe("question-answer");
-			expect(currentSubroutine?.suppressThoughtPosting).toBe(true);
+			expect(currentSubroutine?.suppressThoughtPosting).toBeUndefined();
 
 			// Step 5: Procedure complete
 			nextSubroutine = procedureAnalyzer.getNextSubroutine(session);
@@ -269,9 +268,9 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 	});
 
 	describe("Thought/Action Suppression in AgentSessionManager", () => {
-		it("should suppress thoughts during question-answer subroutine", async () => {
+		it("should NOT suppress thoughts during question-answer subroutine", async () => {
 			// Create a session already at question-answer
-			const session: CyrusAgentSession = {
+			const session = {
 				linearAgentActivitySessionId: "session-suppress-1",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -293,15 +292,15 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 						subroutineHistory: [],
 					},
 				},
-			};
+			} as any;
 
 			// Register session with AgentSessionManager
 			agentSessionManager.sessions.set("session-suppress-1", session as any);
 
-			// Verify suppression is active
+			// Verify suppression is not active
 			const currentSubroutine = procedureAnalyzer.getCurrentSubroutine(session);
 			expect(currentSubroutine?.name).toBe("question-answer");
-			expect(currentSubroutine?.suppressThoughtPosting).toBe(true);
+			expect(currentSubroutine?.suppressThoughtPosting).toBeUndefined();
 
 			// The AgentSessionManager.syncEntryToLinear method checks this flag
 			// and skips posting thoughts/actions when suppressThoughtPosting is true
@@ -309,7 +308,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 
 		it("should NOT suppress thoughts during coding-activity subroutine", async () => {
 			// Create a session at coding-activity
-			const session: CyrusAgentSession = {
+			const session = {
 				linearAgentActivitySessionId: "session-no-suppress",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -331,7 +330,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 						subroutineHistory: [],
 					},
 				},
-			};
+			} as any;
 
 			const currentSubroutine = procedureAnalyzer.getCurrentSubroutine(session);
 			expect(currentSubroutine?.name).toBe("coding-activity");
@@ -342,7 +341,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 	describe("Procedure State Reset for New Issues", () => {
 		it("should initialize fresh procedure metadata for each new session", async () => {
 			// First session
-			const session1: CyrusAgentSession = {
+			const session1 = {
 				linearAgentActivitySessionId: "session-1",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -358,7 +357,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 				workspace: { path: "/test/workspace", isGitWorktree: false },
 				claudeSessionId: "claude-1",
 				metadata: {},
-			};
+			} as any;
 
 			const procedure1 = PROCEDURES["full-development"];
 			procedureAnalyzer.initializeProcedureMetadata(session1, procedure1);
@@ -371,7 +370,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 			expect(session1.metadata.procedure?.subroutineHistory).toHaveLength(2);
 
 			// Second session (simulating new issue/comment)
-			const session2: CyrusAgentSession = {
+			const session2 = {
 				linearAgentActivitySessionId: "session-2",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -387,7 +386,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 				workspace: { path: "/test/workspace", isGitWorktree: false },
 				claudeSessionId: "claude-2",
 				metadata: {},
-			};
+			} as any;
 
 			const procedure2 = PROCEDURES["simple-question"];
 			procedureAnalyzer.initializeProcedureMetadata(session2, procedure2);
@@ -408,7 +407,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 	describe("Procedure Routing on New Comments", () => {
 		it("should route fresh procedure for each new comment in same session", async () => {
 			// Simulate an existing session that has a procedure already running
-			const session: CyrusAgentSession = {
+			const session = {
 				linearAgentActivitySessionId: "session-routing-test",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -441,7 +440,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 						],
 					},
 				},
-			};
+			} as any;
 
 			// Verify initial state
 			expect(session.metadata.procedure?.procedureName).toBe(
@@ -467,7 +466,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 
 	describe("Error Handling", () => {
 		it("should handle errors during procedure execution gracefully", () => {
-			const session: CyrusAgentSession = {
+			const session = {
 				linearAgentActivitySessionId: "session-error",
 				type: "comment_thread" as const,
 				status: "active" as const,
@@ -483,7 +482,7 @@ describe("EdgeWorker - Procedure Routing Integration", () => {
 				workspace: { path: "/test/workspace", isGitWorktree: false },
 				claudeSessionId: "claude-error",
 				metadata: {},
-			};
+			} as any;
 
 			// Attempting to get current subroutine without initialization should return null
 			const currentSubroutine = procedureAnalyzer.getCurrentSubroutine(session);

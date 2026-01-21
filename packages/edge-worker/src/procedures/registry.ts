@@ -82,8 +82,6 @@ export const SUBROUTINES = {
 		promptPath: "subroutines/question-answer.md",
 		singleTurn: true,
 		description: "Format final answer to user question",
-		suppressThoughtPosting: true,
-		disallowAllTools: true,
 	},
 	codingActivity: {
 		name: "coding-activity",

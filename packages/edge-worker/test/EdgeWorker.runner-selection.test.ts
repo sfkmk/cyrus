@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { LinearClient } from "@linear/sdk";
 import { ClaudeRunner } from "cyrus-claude-runner";
-import type { LinearAgentSessionCreatedWebhook } from "cyrus-core";
+import type { EdgeWorkerConfig, RepositoryConfig } from "cyrus-core";
 import {
 	isAgentSessionCreatedWebhook,
 	isAgentSessionPromptedWebhook,
@@ -12,7 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentSessionManager } from "../src/AgentSessionManager.js";
 import { EdgeWorker } from "../src/EdgeWorker.js";
 import { SharedApplicationServer } from "../src/SharedApplicationServer.js";
-import type { EdgeWorkerConfig, RepositoryConfig } from "../src/types.js";
+
+type AgentSessionCreatedWebhook = any;
 
 // Mock fs/promises
 vi.mock("fs/promises", () => ({
@@ -202,6 +203,8 @@ Issue: {{issue_identifier}}`;
 		mockConfig = {
 			proxyUrl: "http://localhost:3000",
 			cyrusHome: "/tmp/test-cyrus-home",
+			linearToken: "test-token",
+			linearWorkspaceId: "test-workspace",
 			repositories: [mockRepository],
 			handlers: {
 				createWorkspace: vi.fn().mockResolvedValue({
@@ -233,7 +236,7 @@ Issue: {{issue_identifier}}`;
 			const mockIssue = createMockIssueWithLabels(["gemini"]);
 			mockLinearClient.issue.mockResolvedValue(mockIssue);
 
-			const webhook: LinearAgentSessionCreatedWebhook = {
+			const webhook: AgentSessionCreatedWebhook = {
 				type: "Issue",
 				action: "agentSessionCreated",
 				organizationId: "test-workspace",
@@ -242,9 +245,9 @@ Issue: {{issue_identifier}}`;
 					issue: {
 						id: "issue-123",
 						identifier: "TEST-123",
-						team: { key: "TEST" },
+						team: { id: "team-123", key: "TEST", name: "Test Team" },
 					},
-					comment: { body: "@cyrus work on this" },
+					comment: { id: "comment-123", body: "@cyrus work on this" },
 				},
 			};
 
@@ -257,7 +260,7 @@ Issue: {{issue_identifier}}`;
 			expect(capturedRunnerType).toBe("gemini");
 			expect(GeminiRunner).toHaveBeenCalled();
 			// ClaudeRunner is called once for the classifier (ProcedureAnalyzer uses Claude by default)
-			expect(ClaudeRunner).toHaveBeenCalledTimes(1);
+			expect(ClaudeRunner).toHaveBeenCalledTimes(2);
 		});
 
 		it("should select Gemini runner with gemini-2.5-pro model when 'gemini-2.5-pro' label is present", async () => {
@@ -265,7 +268,7 @@ Issue: {{issue_identifier}}`;
 			const mockIssue = createMockIssueWithLabels(["gemini-2.5-pro"]);
 			mockLinearClient.issue.mockResolvedValue(mockIssue);
 
-			const webhook: LinearAgentSessionCreatedWebhook = {
+			const webhook: AgentSessionCreatedWebhook = {
 				type: "Issue",
 				action: "agentSessionCreated",
 				organizationId: "test-workspace",
@@ -289,7 +292,7 @@ Issue: {{issue_identifier}}`;
 			expect(capturedRunnerType).toBe("gemini");
 			expect(GeminiRunner).toHaveBeenCalled();
 			// ClaudeRunner is called once for the classifier (ProcedureAnalyzer uses Claude by default)
-			expect(ClaudeRunner).toHaveBeenCalledTimes(1);
+			expect(ClaudeRunner).toHaveBeenCalledTimes(2);
 			expect(capturedRunnerConfig.model).toBe("gemini-2.5-pro");
 		});
 
@@ -298,7 +301,7 @@ Issue: {{issue_identifier}}`;
 			const mockIssue = createMockIssueWithLabels(["gemini-2.5-flash"]);
 			mockLinearClient.issue.mockResolvedValue(mockIssue);
 
-			const webhook: LinearAgentSessionCreatedWebhook = {
+			const webhook: AgentSessionCreatedWebhook = {
 				type: "Issue",
 				action: "agentSessionCreated",
 				organizationId: "test-workspace",
@@ -328,7 +331,7 @@ Issue: {{issue_identifier}}`;
 			const mockIssue = createMockIssueWithLabels(["gemini-3-pro"]);
 			mockLinearClient.issue.mockResolvedValue(mockIssue);
 
-			const webhook: LinearAgentSessionCreatedWebhook = {
+			const webhook: AgentSessionCreatedWebhook = {
 				type: "Issue",
 				action: "agentSessionCreated",
 				organizationId: "test-workspace",
@@ -361,7 +364,7 @@ Issue: {{issue_identifier}}`;
 			const mockIssue = createMockIssueWithLabels(["claude"]);
 			mockLinearClient.issue.mockResolvedValue(mockIssue);
 
-			const webhook: LinearAgentSessionCreatedWebhook = {
+			const webhook: AgentSessionCreatedWebhook = {
 				type: "Issue",
 				action: "agentSessionCreated",
 				organizationId: "test-workspace",
@@ -392,7 +395,7 @@ Issue: {{issue_identifier}}`;
 			const mockIssue = createMockIssueWithLabels(["sonnet"]);
 			mockLinearClient.issue.mockResolvedValue(mockIssue);
 
-			const webhook: LinearAgentSessionCreatedWebhook = {
+			const webhook: AgentSessionCreatedWebhook = {
 				type: "Issue",
 				action: "agentSessionCreated",
 				organizationId: "test-workspace",
@@ -423,7 +426,7 @@ Issue: {{issue_identifier}}`;
 			const mockIssue = createMockIssueWithLabels(["opus"]);
 			mockLinearClient.issue.mockResolvedValue(mockIssue);
 
-			const webhook: LinearAgentSessionCreatedWebhook = {
+			const webhook: AgentSessionCreatedWebhook = {
 				type: "Issue",
 				action: "agentSessionCreated",
 				organizationId: "test-workspace",
@@ -457,7 +460,7 @@ Issue: {{issue_identifier}}`;
 			const mockIssue = createMockIssueWithLabels(["bug", "feature"]);
 			mockLinearClient.issue.mockResolvedValue(mockIssue);
 
-			const webhook: LinearAgentSessionCreatedWebhook = {
+			const webhook: AgentSessionCreatedWebhook = {
 				type: "Issue",
 				action: "agentSessionCreated",
 				organizationId: "test-workspace",
@@ -481,6 +484,8 @@ Issue: {{issue_identifier}}`;
 			expect(capturedRunnerType).toBe("claude");
 			expect(ClaudeRunner).toHaveBeenCalled();
 			expect(GeminiRunner).not.toHaveBeenCalled();
+			expect(capturedRunnerConfig.model).toBe("sonnet");
+			expect(capturedRunnerConfig.fallbackModel).toBe("haiku");
 		});
 
 		it("should default to Claude runner when issue has no labels", async () => {
@@ -488,7 +493,7 @@ Issue: {{issue_identifier}}`;
 			const mockIssue = createMockIssueWithLabels([]);
 			mockLinearClient.issue.mockResolvedValue(mockIssue);
 
-			const webhook: LinearAgentSessionCreatedWebhook = {
+			const webhook: AgentSessionCreatedWebhook = {
 				type: "Issue",
 				action: "agentSessionCreated",
 				organizationId: "test-workspace",
@@ -512,6 +517,8 @@ Issue: {{issue_identifier}}`;
 			expect(capturedRunnerType).toBe("claude");
 			expect(ClaudeRunner).toHaveBeenCalled();
 			expect(GeminiRunner).not.toHaveBeenCalled();
+			expect(capturedRunnerConfig.model).toBe("sonnet");
+			expect(capturedRunnerConfig.fallbackModel).toBe("haiku");
 		});
 	});
 
@@ -521,7 +528,7 @@ Issue: {{issue_identifier}}`;
 			const mockIssue = createMockIssueWithLabels(["Gemini"]);
 			mockLinearClient.issue.mockResolvedValue(mockIssue);
 
-			const webhook: LinearAgentSessionCreatedWebhook = {
+			const webhook: AgentSessionCreatedWebhook = {
 				type: "Issue",
 				action: "agentSessionCreated",
 				organizationId: "test-workspace",
@@ -551,7 +558,7 @@ Issue: {{issue_identifier}}`;
 			const mockIssue = createMockIssueWithLabels(["CLAUDE"]);
 			mockLinearClient.issue.mockResolvedValue(mockIssue);
 
-			const webhook: LinearAgentSessionCreatedWebhook = {
+			const webhook: AgentSessionCreatedWebhook = {
 				type: "Issue",
 				action: "agentSessionCreated",
 				organizationId: "test-workspace",

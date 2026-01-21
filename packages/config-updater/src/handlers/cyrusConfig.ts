@@ -11,6 +11,8 @@ export async function handleCyrusConfig(
 	cyrusHome: string,
 ): Promise<ApiResponse> {
 	try {
+		const existingConfig = readCyrusConfig(cyrusHome);
+
 		// Validate payload
 		if (!payload.repositories || !Array.isArray(payload.repositories)) {
 			return {
@@ -34,6 +36,18 @@ export async function handleCyrusConfig(
 					success: false,
 					error: "Repository configuration is incomplete",
 					details: `Repository "${repo.name || "unknown"}" is missing required fields: ${missingFields.join(", ")}`,
+				};
+			}
+
+			if (
+				existingConfig.linearWorkspaceId &&
+				repo.linearWorkspaceId &&
+				repo.linearWorkspaceId !== existingConfig.linearWorkspaceId
+			) {
+				return {
+					success: false,
+					error: "Repository workspace mismatch",
+					details: `Repository "${repo.name}" does not match authenticated workspace ${existingConfig.linearWorkspaceId}`,
 				};
 			}
 		}
@@ -63,9 +77,8 @@ export async function handleCyrusConfig(
 			// Add optional Linear fields
 			if (repo.linearWorkspaceId) {
 				repoConfig.linearWorkspaceId = repo.linearWorkspaceId;
-			}
-			if (repo.linearToken) {
-				repoConfig.linearToken = repo.linearToken;
+			} else if (existingConfig.linearWorkspaceId) {
+				repoConfig.linearWorkspaceId = existingConfig.linearWorkspaceId;
 			}
 
 			// Set workspaceBaseDir (use provided or default to ~/.cyrus/workspaces)
@@ -107,6 +120,7 @@ export async function handleCyrusConfig(
 
 		// Build complete config
 		const config: any = {
+			...existingConfig,
 			repositories,
 		};
 

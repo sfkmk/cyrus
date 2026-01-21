@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
+import type { EdgeWorkerConfig } from "cyrus-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EdgeWorker } from "../src/EdgeWorker.js";
-import type { EdgeWorkerConfig } from "../src/types.js";
 
 // Mock fs/promises
 vi.mock("fs/promises", () => ({
@@ -51,6 +51,8 @@ describe("EdgeWorker - Version Tag Extraction", () => {
 			proxyUrl: "http://localhost:3000",
 			webhookPort: 3456,
 			cyrusHome: "/tmp/test-cyrus-home",
+			linearToken: "test-token",
+			linearWorkspaceId: "test-workspace",
 			repositories: [
 				{
 					id: "test-repo",

@@ -127,6 +127,14 @@ export class EdgeWorker extends EventEmitter {
 	private activeWebhookCount = 0; // Track number of webhooks currently being processed
 	/** Handler for AskUserQuestion tool invocations via Linear select signal */
 	private askUserQuestionHandler: AskUserQuestionHandler;
+	/** Map of active repository-less agent runners (sessionId -> runner) */
+	private repositoryLessRunners: Map<string, IAgentRunner> = new Map();
+	/** Map of repository-less session managers by workspace ID */
+	private repositoryLessSessionManagers: Map<string, AgentSessionManager> =
+		new Map();
+	/** Map of repository-less issue trackers by workspace ID */
+	private repositoryLessIssueTrackers: Map<string, IIssueTrackerService> =
+		new Map();
 
 	constructor(config: EdgeWorkerConfig) {
 		super();
@@ -258,7 +266,7 @@ export class EdgeWorker extends EventEmitter {
 							})()
 						: new LinearIssueTrackerService(
 								new LinearClient({
-									accessToken: repo.linearToken,
+									accessToken: this.getWorkspaceTokenForRepo(resolvedRepo),
 								}),
 								this.buildOAuthConfig(resolvedRepo),
 							);
@@ -383,12 +391,15 @@ export class EdgeWorker extends EventEmitter {
 	private async initializeComponents(): Promise<void> {
 		// Get the first active repository for configuration
 		const firstRepo = Array.from(this.repositories.values())[0];
-		if (!firstRepo) {
+		if (this.config.platform === "cli" && !firstRepo) {
 			throw new Error("No active repositories configured");
 		}
 
 		// Platform-specific initialization
 		if (this.config.platform === "cli") {
+			if (!firstRepo) {
+				throw new Error("No active repositories configured");
+			}
 			// CLI mode: Create and register CLIRPCServer
 			const firstIssueTracker = this.issueTrackers.get(firstRepo.id);
 			if (!firstIssueTracker) {
@@ -740,6 +751,77 @@ export class EdgeWorker extends EventEmitter {
 			);
 			console.error(
 				`[Parent Session Resume] Error context - Parent issue: ${parentSession.issueId}, Repository: ${parentRepo.name}`,
+			);
+		}
+	}
+
+	/**
+	 * Handle subroutine transition when a subroutine completes
+	 * This is triggered by the AgentSessionManager's 'subroutineComplete' event
+	 */
+	private async handleRepositoryLessSubroutineTransition(
+		linearAgentActivitySessionId: string,
+		session: CyrusAgentSession,
+		workspaceId: string,
+		agentSessionManager: AgentSessionManager,
+	): Promise<void> {
+		console.log(
+			`[Subroutine Transition] Handling repository-less subroutine completion for session ${linearAgentActivitySessionId}`,
+		);
+
+		const nextSubroutine = this.procedureAnalyzer.getCurrentSubroutine(session);
+		if (!nextSubroutine) {
+			console.log(
+				`[Subroutine Transition] Procedure complete for repository-less session ${linearAgentActivitySessionId}`,
+			);
+			return;
+		}
+
+		console.log(
+			`[Subroutine Transition] Next subroutine (repository-less): ${nextSubroutine.name}`,
+		);
+
+		let subroutinePrompt: string | null;
+		try {
+			subroutinePrompt = await this.loadSubroutinePrompt(
+				nextSubroutine,
+				this.config.linearWorkspaceSlug,
+			);
+			if (!subroutinePrompt) {
+				subroutinePrompt = `Continue with: ${nextSubroutine.description}`;
+			}
+		} catch (error) {
+			console.error(
+				`[Subroutine Transition] Failed to load repository-less subroutine prompt:`,
+				error,
+			);
+			subroutinePrompt = `Continue with: ${nextSubroutine.description}`;
+		}
+
+		const repository = this.buildRepositoryLessRepositoryConfig(
+			workspaceId,
+			session.workspace.path,
+		);
+
+		try {
+			await this.resumeAgentSession(
+				session,
+				repository,
+				linearAgentActivitySessionId,
+				agentSessionManager,
+				subroutinePrompt,
+				"",
+				false,
+				[],
+				nextSubroutine?.singleTurn ? 1 : undefined,
+			);
+			console.log(
+				`[Subroutine Transition] Successfully resumed repository-less session for ${nextSubroutine.name} subroutine${nextSubroutine.singleTurn ? " (singleTurn)" : ""}`,
+			);
+		} catch (error) {
+			console.error(
+				`[Subroutine Transition] Failed to resume repository-less session for ${nextSubroutine.name} subroutine:`,
+				error,
 			);
 		}
 	}
@@ -1127,7 +1209,7 @@ export class EdgeWorker extends EventEmitter {
 							})()
 						: new LinearIssueTrackerService(
 								new LinearClient({
-									accessToken: repo.linearToken,
+									accessToken: this.getWorkspaceTokenForRepo(resolvedRepo),
 								}),
 								this.buildOAuthConfig(resolvedRepo),
 							);
@@ -1252,15 +1334,13 @@ export class EdgeWorker extends EventEmitter {
 				// Update stored config
 				this.repositories.set(repo.id, resolvedRepo);
 
-				// If token changed, update the issue tracker's client
-				if (oldRepo.linearToken !== repo.linearToken) {
-					console.log(`  🔑 Token changed, updating client`);
-					const issueTracker = this.issueTrackers.get(repo.id);
-					if (issueTracker) {
-						(issueTracker as LinearIssueTrackerService).setAccessToken(
-							repo.linearToken,
-						);
-					}
+				// Update the issue tracker's client if workspace credentials are available
+				const issueTracker = this.issueTrackers.get(repo.id);
+				if (issueTracker) {
+					const workspaceToken = this.getWorkspaceTokenForRepo(resolvedRepo);
+					(issueTracker as LinearIssueTrackerService).setAccessToken(
+						workspaceToken,
+					);
 				}
 
 				// If active status changed
@@ -1471,7 +1551,48 @@ export class EdgeWorker extends EventEmitter {
 				return this.issueTrackers.get(repoId);
 			}
 		}
-		return undefined;
+
+		const workspaceToken = this.resolveWorkspaceToken(workspaceId);
+		if (!workspaceToken) {
+			return undefined;
+		}
+
+		return this.getRepositoryLessIssueTracker(workspaceId, workspaceToken);
+	}
+
+	/**
+	 * Resolve the Linear token for a workspace, preferring global config.
+	 */
+	private resolveWorkspaceToken(workspaceId: string): string | undefined {
+		if (!this.config.linearToken || !this.config.linearWorkspaceId) {
+			return undefined;
+		}
+
+		if (this.config.linearWorkspaceId !== workspaceId) {
+			return undefined;
+		}
+
+		return this.config.linearToken;
+	}
+
+	private getWorkspaceTokenOrThrow(
+		workspaceId: string,
+		context: string,
+	): string {
+		const token = this.resolveWorkspaceToken(workspaceId);
+		if (!token) {
+			throw new Error(
+				`[EdgeWorker] Missing Linear token for workspace ${workspaceId} (${context})`,
+			);
+		}
+		return token;
+	}
+
+	private getWorkspaceTokenForRepo(repo: RepositoryConfig): string {
+		return this.getWorkspaceTokenOrThrow(
+			repo.linearWorkspaceId,
+			`repository ${repo.name}`,
+		);
 	}
 
 	/**
@@ -1592,6 +1713,7 @@ export class EdgeWorker extends EventEmitter {
 		// Step 1: Classify issue to determine if repository is needed
 		let fullIssue: Issue | null = null;
 		let needsRepository = true;
+		let procedureName: string | undefined;
 
 		if (workspaceId && issueId) {
 			const issueTracker = this.getIssueTrackerForWorkspace(workspaceId);
@@ -1613,8 +1735,6 @@ export class EdgeWorker extends EventEmitter {
 							lowercaseLabels.includes("debugger");
 						const hasOrchestratorLabel =
 							lowercaseLabels.includes("orchestrator");
-
-						let procedureName: string;
 
 						if (hasDebuggerLabel) {
 							procedureName = "debugger-full";
@@ -1639,8 +1759,10 @@ export class EdgeWorker extends EventEmitter {
 							);
 						}
 
-						needsRepository =
-							this.procedureAnalyzer.procedureNeedsRepository(procedureName);
+						if (procedureName) {
+							needsRepository =
+								this.procedureAnalyzer.procedureNeedsRepository(procedureName);
+						}
 						console.log(
 							`[EdgeWorker] Procedure "${procedureName}" needs repository: ${needsRepository}`,
 						);
@@ -1718,11 +1840,13 @@ export class EdgeWorker extends EventEmitter {
 		} else {
 			// Repository-less mode
 			console.log(`[EdgeWorker] Repository-less mode for non-coding task`);
-			const { agentSession } = webhook;
+			const { agentSession, guidance } = webhook;
 			await this.processRepositoryLessSession(
 				agentSession,
 				fullIssue!,
 				workspaceId,
+				procedureName ?? "simple-question",
+				guidance,
 			);
 		}
 	}
@@ -1740,19 +1864,19 @@ export class EdgeWorker extends EventEmitter {
 		agentSession: WebhookAgentSession,
 		fullIssue: Issue,
 		workspaceId: string,
+		procedureName: string,
+		guidance?: AgentSessionCreatedWebhook["guidance"],
 	): Promise<void> {
 		console.log(
 			`[EdgeWorker] Processing repository-less session for issue ${fullIssue.identifier}`,
 		);
 
-		// Find repository with matching workspace ID to get the token
-		const repository = Array.from(this.repositories.values()).find(
-			(r) => r.linearWorkspaceId === workspaceId,
-		);
+		// Get workspace-level token (config-level takes precedence)
+		const workspaceToken = this.resolveWorkspaceToken(workspaceId);
 
-		if (!repository) {
+		if (!workspaceToken) {
 			console.error(
-				`[EdgeWorker] No repository configured for workspace ${workspaceId}`,
+				`[EdgeWorker] No Linear token available for workspace ${workspaceId}`,
 			);
 			return;
 		}
@@ -1766,18 +1890,16 @@ export class EdgeWorker extends EventEmitter {
 			`[EdgeWorker] Created repository-less workspace at: ${issueWorkspaceDir}`,
 		);
 
-		// Create or get the repository-less session manager
-		// For now, we reuse the existing session manager from the repository
-		// In the future, this could be a dedicated repository-less manager
-		const agentSessionManager = this.agentSessionManagers.get(repository.id);
-		if (!agentSessionManager) {
-			console.error(
-				`[EdgeWorker] No agent session manager found for repository ${repository.id}`,
-			);
-			return;
-		}
+		// Find repository for session manager and label configuration
+		const repository = this.findRepositoryByWorkspace(workspaceId);
+		const repositorySessionManager = repository
+			? this.agentSessionManagers.get(repository.id)
+			: undefined;
+		const agentSessionManager =
+			repositorySessionManager ??
+			this.getRepositoryLessSessionManager(workspaceId, workspaceToken);
 
-		// Create workspace object
+		// Create workspace object (non-git worktree)
 		const workspace: Workspace = {
 			path: issueWorkspaceDir,
 			isGitWorktree: false,
@@ -1793,23 +1915,512 @@ export class EdgeWorker extends EventEmitter {
 				fullIssue.branchName || `general-task-${fullIssue.identifier}`,
 		};
 
-		// Create the session in the manager
-		agentSessionManager.createLinearAgentSession(
+		const sessionId = agentSession.id;
+		const session = agentSessionManager.createLinearAgentSession(
 			agentSession.id,
 			fullIssue.id,
 			issueMinimal,
 			workspace,
 		);
 
+		const normalizedProcedureName =
+			this.procedureAnalyzer.procedureNeedsRepository(procedureName)
+				? "plan-mode"
+				: procedureName;
+		// Initialize procedure metadata for the selected repository-less procedure
+		const procedure = this.procedureAnalyzer.getProcedure(
+			normalizedProcedureName,
+		);
+		if (!procedure) {
+			console.error(
+				`[EdgeWorker] ${normalizedProcedureName} procedure not found in registry`,
+			);
+			return;
+		}
+		this.procedureAnalyzer.initializeProcedureMetadata(session, procedure);
+
 		console.log(
-			`[EdgeWorker] Repository-less session initialized with simple-question procedure`,
+			`[EdgeWorker] Repository-less session initialized with ${normalizedProcedureName} procedure`,
 		);
 
-		// TODO: Full implementation - MCP config, prompts, and runner startup
-		// Architecture ready: session created, procedure initialized, workspace ready
-		console.log(
-			`[EdgeWorker] Repository-less session ready for: ${fullIssue.title}`,
+		// Build MCP configuration for repository-less mode
+		const mcpConfig = this.buildRepositoryLessMcpConfig(workspaceToken);
+
+		// Build allowed tools for repository-less mode
+		const allowedTools = this.buildRepositoryLessAllowedTools();
+
+		// Build disallowed tools (empty for repository-less)
+		const disallowedTools: string[] = [];
+
+		// Assemble prompts for repository-less mode
+		const labels = await this.fetchIssueLabels(fullIssue);
+		const promptInput = this.buildRepositoryLessPromptInput(
+			session,
+			fullIssue,
+			agentSession,
+			workspaceId,
+			repository,
+			labels,
+			"",
+			true,
+			guidance,
 		);
+		const assembly = await this.assemblePrompt(promptInput);
+
+		// Create agent runner configuration
+		const { config: runnerConfig, runnerType } =
+			this.buildRepositoryLessRunnerConfig(
+				session,
+				workspaceId,
+				mcpConfig,
+				assembly.systemPrompt,
+				allowedTools,
+				disallowedTools,
+				[issueWorkspaceDir],
+				labels,
+			);
+		const runner =
+			runnerType === "claude"
+				? new ClaudeRunner(runnerConfig)
+				: new GeminiRunner(runnerConfig);
+
+		console.log(
+			`[EdgeWorker] Starting repository-less agent runner for: ${fullIssue.title}`,
+		);
+
+		// Store runner reference for message handling
+		this.repositoryLessRunners.set(sessionId, runner);
+		agentSessionManager.addAgentRunner(sessionId, runner);
+
+		if (runner.supportsStreamingInput && runner.startStreaming) {
+			console.log(`[EdgeWorker] Starting repository-less streaming session`);
+			const sessionInfo = await runner.startStreaming(assembly.userPrompt);
+			console.log(
+				`[EdgeWorker] Repository-less streaming session started: ${sessionInfo.sessionId}`,
+			);
+		} else {
+			console.log(
+				`[EdgeWorker] Starting repository-less non-streaming session`,
+			);
+			const sessionInfo = await runner.start(assembly.userPrompt);
+			console.log(
+				`[EdgeWorker] Repository-less session started: ${sessionInfo.sessionId}`,
+			);
+		}
+	}
+
+	/**
+	 * Find a repository by workspace ID
+	 */
+	private findRepositoryByWorkspace(
+		workspaceId: string,
+	): RepositoryConfig | undefined {
+		return Array.from(this.repositories.values()).find(
+			(r) => r.linearWorkspaceId === workspaceId,
+		);
+	}
+
+	/**
+	 * Get or create an issue tracker for repository-less mode.
+	 */
+	private getRepositoryLessIssueTracker(
+		workspaceId: string,
+		workspaceToken: string,
+	): IIssueTrackerService {
+		const existingTracker = this.repositoryLessIssueTrackers.get(workspaceId);
+		if (existingTracker) {
+			return existingTracker;
+		}
+
+		const issueTracker =
+			this.config.platform === "cli"
+				? (() => {
+						const service = new CLIIssueTrackerService();
+						service.seedDefaultData();
+						return service;
+					})()
+				: new LinearIssueTrackerService(
+						new LinearClient({
+							accessToken: workspaceToken,
+						}),
+						this.buildRepositoryLessOAuthConfig(workspaceId),
+					);
+
+		const repositoryLessId = `repository-less-${workspaceId}`;
+		this.repositoryLessIssueTrackers.set(workspaceId, issueTracker);
+		this.issueTrackers.set(repositoryLessId, issueTracker);
+		return issueTracker;
+	}
+
+	/**
+	 * Get or create a repository-less session manager for a workspace.
+	 */
+	private getRepositoryLessSessionManager(
+		workspaceId: string,
+		workspaceToken: string,
+	): AgentSessionManager {
+		const existingManager = this.repositoryLessSessionManagers.get(workspaceId);
+		if (existingManager) {
+			return existingManager;
+		}
+
+		const issueTracker = this.getRepositoryLessIssueTracker(
+			workspaceId,
+			workspaceToken,
+		);
+
+		const manager = new AgentSessionManager(
+			issueTracker,
+			(childSessionId: string) =>
+				this.childToParentAgentSession.get(childSessionId),
+			async (parentSessionId, prompt, childSessionId) => {
+				await this.handleResumeParentSessionRepositoryLess(
+					parentSessionId,
+					prompt,
+					childSessionId,
+					workspaceId,
+					manager,
+				);
+			},
+			this.procedureAnalyzer,
+			this.sharedApplicationServer,
+		);
+
+		manager.on(
+			"subroutineComplete",
+			async ({ linearAgentActivitySessionId, session }) => {
+				await this.handleRepositoryLessSubroutineTransition(
+					linearAgentActivitySessionId,
+					session,
+					workspaceId,
+					manager,
+				);
+			},
+		);
+
+		manager.on(
+			"validationLoopIteration",
+			async ({
+				linearAgentActivitySessionId,
+				session,
+				fixerPrompt,
+				iteration,
+				maxIterations,
+			}) => {
+				console.log(
+					`[EdgeWorker] Validation loop iteration ${iteration}/${maxIterations}, running fixer (repository-less)`,
+				);
+				const repository = this.buildRepositoryLessRepositoryConfig(
+					workspaceId,
+					session.workspace.path,
+				);
+				await this.handleValidationLoopFixer(
+					linearAgentActivitySessionId,
+					session,
+					repository,
+					manager,
+					fixerPrompt,
+					iteration,
+				);
+			},
+		);
+
+		manager.on(
+			"validationLoopRerun",
+			async ({ linearAgentActivitySessionId, session, iteration }) => {
+				console.log(
+					`[EdgeWorker] Validation loop re-running verifications (repository-less, iteration ${iteration})`,
+				);
+				const repository = this.buildRepositoryLessRepositoryConfig(
+					workspaceId,
+					session.workspace.path,
+				);
+				await this.handleValidationLoopRerun(
+					linearAgentActivitySessionId,
+					session,
+					repository,
+					manager,
+				);
+			},
+		);
+
+		this.repositoryLessSessionManagers.set(workspaceId, manager);
+		return manager;
+	}
+
+	/**
+	 * Build a repository-like config for repository-less mode.
+	 */
+	private buildRepositoryLessRepositoryConfig(
+		workspaceId: string,
+		workspacePath: string,
+	): RepositoryConfig {
+		const workspaceName = this.config.linearWorkspaceName || workspaceId;
+		return {
+			id: `repository-less-${workspaceId}`,
+			name: `General Tasks (${workspaceName})`,
+			repositoryPath: workspacePath,
+			workspaceBaseDir: join(this.cyrusHome, "general-tasks"),
+			baseBranch: "main",
+			linearWorkspaceId: workspaceId,
+			linearWorkspaceName: workspaceName,
+			isActive: true,
+		};
+	}
+
+	/**
+	 * Build OAuth config for repository-less mode.
+	 */
+	private buildRepositoryLessOAuthConfig(
+		workspaceId: string,
+	): LinearOAuthConfig | undefined {
+		const clientId = process.env.LINEAR_CLIENT_ID;
+		const clientSecret = process.env.LINEAR_CLIENT_SECRET;
+
+		if (!clientId || !clientSecret) {
+			console.warn(
+				"[EdgeWorker] LINEAR_CLIENT_ID and LINEAR_CLIENT_SECRET not set, token refresh disabled",
+			);
+			return undefined;
+		}
+
+		if (!this.config.linearRefreshToken) {
+			console.warn(
+				`[EdgeWorker] No refresh token for workspace ${workspaceId}, token refresh disabled`,
+			);
+			return undefined;
+		}
+
+		const workspaceName = this.config.linearWorkspaceName || workspaceId;
+
+		return {
+			clientId,
+			clientSecret,
+			refreshToken: this.config.linearRefreshToken,
+			workspaceId,
+			onTokenRefresh: async (tokens) => {
+				this.config.linearToken = tokens.accessToken;
+				this.config.linearRefreshToken = tokens.refreshToken;
+
+				await this.saveOAuthTokens({
+					linearToken: tokens.accessToken,
+					linearRefreshToken: tokens.refreshToken,
+					linearWorkspaceId: workspaceId,
+					linearWorkspaceName: workspaceName,
+				});
+			},
+		};
+	}
+
+	/**
+	 * Build runner configuration for repository-less mode.
+	 */
+	private buildRepositoryLessRunnerConfig(
+		session: CyrusAgentSession,
+		workspaceId: string,
+		mcpConfig: Record<string, McpServerConfig>,
+		systemPrompt: string | undefined,
+		allowedTools: string[],
+		disallowedTools: string[],
+		allowedDirectories: string[],
+		labels: string[],
+		resumeSessionId?: string,
+		maxTurns?: number,
+		singleTurn?: boolean,
+	): { config: AgentRunnerConfig; runnerType: "claude" | "gemini" } {
+		const repositoryConfig = this.buildRepositoryLessRepositoryConfig(
+			workspaceId,
+			session.workspace.path,
+		);
+		const currentSubroutine =
+			this.procedureAnalyzer.getCurrentSubroutine(session);
+		const disallowAllTools = currentSubroutine?.disallowAllTools ?? false;
+
+		const { config, runnerType } = this.buildAgentRunnerConfig(
+			session,
+			repositoryConfig,
+			session.linearAgentActivitySessionId,
+			systemPrompt,
+			allowedTools,
+			allowedDirectories,
+			disallowedTools,
+			resumeSessionId,
+			labels,
+			maxTurns,
+			singleTurn,
+			disallowAllTools,
+		);
+
+		config.mcpConfig = mcpConfig;
+		config.onMessage = (message: SDKMessage) => {
+			this.handleRepositoryLessMessage(
+				session.linearAgentActivitySessionId,
+				message,
+			);
+		};
+		config.onError = (error: Error) => this.handleClaudeError(error);
+
+		return { config, runnerType };
+	}
+
+	/**
+	 * Handle resuming a parent session for repository-less mode.
+	 */
+	private async handleResumeParentSessionRepositoryLess(
+		parentSessionId: string,
+		prompt: string,
+		childSessionId: string,
+		workspaceId: string,
+		childAgentSessionManager: AgentSessionManager,
+	): Promise<void> {
+		const repository = this.findRepositoryByWorkspace(workspaceId);
+		if (repository) {
+			await this.handleResumeParentSession(
+				parentSessionId,
+				prompt,
+				childSessionId,
+				repository,
+				childAgentSessionManager,
+			);
+			return;
+		}
+
+		console.warn(
+			`[EdgeWorker] Repository-less parent resume skipped (no repository found for ${workspaceId})`,
+		);
+	}
+
+	/**
+	 * Build MCP configuration for repository-less mode
+	 * Only includes Linear MCP servers with the workspace token
+	 */
+	private buildRepositoryLessMcpConfig(
+		token: string,
+	): Record<string, McpServerConfig> {
+		return {
+			linear: {
+				type: "http",
+				url: "https://mcp.linear.app/mcp",
+				headers: {
+					Authorization: `Bearer ${token}`,
+				},
+			},
+			"cyrus-tools": createCyrusToolsServer(token, {
+				parentSessionId: undefined,
+				onSessionCreated: (childSessionId, parentId) => {
+					console.log(
+						`[EdgeWorker] Agent session created: ${childSessionId}, mapping to parent ${parentId}`,
+					);
+					this.childToParentAgentSession.set(childSessionId, parentId);
+				},
+				onFeedbackDelivery: async (childSessionId, message) => {
+					const feedbackContext =
+						this.findFeedbackSessionContext(childSessionId);
+					if (!feedbackContext) {
+						console.error(
+							`[EdgeWorker] Child session ${childSessionId} not found for feedback delivery`,
+						);
+						return false;
+					}
+
+					const parentSessionId =
+						this.childToParentAgentSession.get(childSessionId);
+					const parentIssueId = parentSessionId
+						? this.getIssueIdentifierForSession(parentSessionId)
+						: undefined;
+					const feedbackThought = parentIssueId
+						? `Received feedback from orchestrator (${parentIssueId}):\n\n---\n\n${message}\n\n---`
+						: `Received feedback from orchestrator:\n\n---\n\n${message}\n\n---`;
+
+					try {
+						const result =
+							await feedbackContext.issueTracker.createAgentActivity({
+								agentSessionId: childSessionId,
+								content: {
+									type: "thought",
+									body: feedbackThought,
+								},
+							});
+						return result.success;
+					} catch (error) {
+						console.error(
+							`[EdgeWorker] Error delivering feedback to child session ${childSessionId}:`,
+							error,
+						);
+						return false;
+					}
+				},
+			}),
+		};
+	}
+
+	/**
+	 * Build allowed tools for repository-less mode
+	 * Uses safe tools as base since there's no repository context
+	 */
+	private buildRepositoryLessAllowedTools(): string[] {
+		// Start with safe tools as base
+		const baseTools = getSafeTools();
+
+		// Linear MCP tools that should always be available
+		const linearMcpTools = ["mcp__linear", "mcp__cyrus-tools"];
+
+		// Combine and deduplicate
+		return [...new Set([...baseTools, ...linearMcpTools])];
+	}
+
+	/**
+	 * Build prompt input for repository-less mode
+	 */
+	private buildRepositoryLessPromptInput(
+		session: CyrusAgentSession,
+		fullIssue: Issue,
+		agentSession: WebhookAgentSession,
+		workspaceId: string,
+		repository: RepositoryConfig | undefined,
+		labels: string[],
+		userComment: string,
+		isNewSession: boolean,
+		guidance?: AgentSessionCreatedWebhook["guidance"],
+	): PromptAssemblyInput {
+		const repositoryConfig =
+			repository ||
+			this.buildRepositoryLessRepositoryConfig(
+				workspaceId,
+				session.workspace.path,
+			);
+		return {
+			session,
+			fullIssue,
+			repository: repositoryConfig,
+			userComment,
+			agentSession,
+			labels,
+			attachmentManifest: undefined,
+			guidance: guidance || undefined,
+			isNewSession,
+			isStreaming: false,
+			isMentionTriggered: false,
+			isLabelBasedPromptRequested: false,
+		};
+	}
+
+	/**
+	 * Handle messages from repository-less agent runner
+	 */
+	private handleRepositoryLessMessage(
+		sessionId: string,
+		message: SDKMessage,
+	): void {
+		const sessionManager = this.findSessionManagerForSession(sessionId);
+		if (!sessionManager) {
+			console.warn(
+				`[EdgeWorker] No session manager found for repository-less message ${sessionId}`,
+			);
+			return;
+		}
+
+		void sessionManager.handleClaudeMessage(sessionId, message);
 	}
 
 	/**
@@ -2126,6 +2737,7 @@ export class EdgeWorker extends EventEmitter {
 				labels, // Pass labels for runner selection and model override
 				undefined, // maxTurns
 				currentSubroutine?.singleTurn, // singleTurn flag
+				currentSubroutine?.disallowAllTools,
 			);
 
 			console.log(
@@ -2208,19 +2820,8 @@ export class EdgeWorker extends EventEmitter {
 			`[EdgeWorker] Received stop signal for agent activity session ${agentSessionId}`,
 		);
 
-		// Find the agent session manager that contains this session
-		// We don't need repository lookup - just search all managers
-		let foundManager: AgentSessionManager | null = null;
-		let foundSession: CyrusAgentSession | null = null;
-
-		for (const manager of this.agentSessionManagers.values()) {
-			const session = manager.getSession(agentSessionId);
-			if (session) {
-				foundManager = manager;
-				foundSession = session;
-				break;
-			}
-		}
+		const foundManager = this.findSessionManagerForSession(agentSessionId);
+		const foundSession = foundManager?.getSession(agentSessionId) || null;
 
 		if (!foundManager || !foundSession) {
 			console.warn(
@@ -2243,6 +2844,86 @@ export class EdgeWorker extends EventEmitter {
 		const stopConfirmation = `I've stopped working on ${issueTitle} as requested.\n\n**Stop Signal:** Received from ${webhook.agentSession.creator?.name || "user"}\n**Action Taken:** All ongoing work has been halted`;
 
 		await foundManager.createResponseActivity(agentSessionId, stopConfirmation);
+	}
+
+	/**
+	 * Find the session manager that owns a given session ID.
+	 */
+	private findSessionManagerForSession(
+		linearAgentActivitySessionId: string,
+	): AgentSessionManager | null {
+		for (const manager of this.repositoryLessSessionManagers.values()) {
+			if (manager.getSession(linearAgentActivitySessionId)) {
+				return manager;
+			}
+		}
+
+		for (const manager of this.agentSessionManagers.values()) {
+			if (manager.getSession(linearAgentActivitySessionId)) {
+				return manager;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Find a repository-less session manager for a session ID.
+	 */
+	private findRepositoryLessSessionManager(
+		linearAgentActivitySessionId: string,
+	): AgentSessionManager | null {
+		for (const manager of this.repositoryLessSessionManagers.values()) {
+			if (manager.getSession(linearAgentActivitySessionId)) {
+				return manager;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Find issue tracker and session for feedback delivery.
+	 */
+	private findFeedbackSessionContext(
+		linearAgentActivitySessionId: string,
+	): { session: CyrusAgentSession; issueTracker: IIssueTrackerService } | null {
+		for (const [repoId, manager] of this.agentSessionManagers) {
+			const session = manager.getSession(linearAgentActivitySessionId);
+			if (session) {
+				const issueTracker = this.issueTrackers.get(repoId);
+				if (issueTracker) {
+					return { session, issueTracker };
+				}
+			}
+		}
+
+		for (const [workspaceId, manager] of this.repositoryLessSessionManagers) {
+			const session = manager.getSession(linearAgentActivitySessionId);
+			if (session) {
+				const issueTracker =
+					this.repositoryLessIssueTrackers.get(workspaceId) ||
+					this.getIssueTrackerForWorkspace(workspaceId);
+				if (issueTracker) {
+					return { session, issueTracker };
+				}
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Get issue identifier for a session.
+	 */
+	private getIssueIdentifierForSession(
+		linearAgentActivitySessionId: string,
+	): string | undefined {
+		const manager = this.findSessionManagerForSession(
+			linearAgentActivitySessionId,
+		);
+		const session = manager?.getSession(linearAgentActivitySessionId);
+		return session?.issue?.identifier || session?.issueId;
 	}
 
 	/**
@@ -2363,6 +3044,186 @@ export class EdgeWorker extends EventEmitter {
 			console.log(
 				`[EdgeWorker] AskUserQuestion response handled for session ${agentSessionId}`,
 			);
+		}
+	}
+
+	/**
+	 * Handle normal prompted activity (existing session continuation)
+	 * Branch 3 of agentSessionPrompted (see packages/CLAUDE.md)
+	 */
+	private async handleRepositoryLessPromptedActivity(
+		webhook: AgentSessionPromptedWebhook,
+		agentSessionManager: AgentSessionManager,
+	): Promise<void> {
+		const { agentSession, agentActivity, guidance } = webhook;
+		const linearAgentActivitySessionId = agentSession.id;
+		const { issue } = agentSession;
+
+		if (!issue) {
+			console.warn(
+				"[EdgeWorker] Cannot handle repository-less prompted activity without issue",
+			);
+			return;
+		}
+
+		if (!agentActivity) {
+			console.warn(
+				"[EdgeWorker] Cannot handle repository-less prompted activity without agentActivity",
+			);
+			return;
+		}
+
+		const workspaceId = webhook.organizationId;
+		const workspaceToken = this.resolveWorkspaceToken(workspaceId);
+		if (!workspaceToken) {
+			console.warn(
+				`[EdgeWorker] No workspace token for repository-less prompted activity ${linearAgentActivitySessionId}`,
+			);
+			return;
+		}
+
+		let session = agentSessionManager.getSession(linearAgentActivitySessionId);
+		let fullIssue: Issue | null = null;
+		let isNewSession = false;
+		const isCurrentlyStreaming = session?.agentRunner?.isRunning() || false;
+
+		await this.postInstantPromptedAcknowledgmentRepositoryLess(
+			linearAgentActivitySessionId,
+			workspaceId,
+			isCurrentlyStreaming,
+		);
+
+		if (!session) {
+			isNewSession = true;
+			const issueTracker = this.getIssueTrackerForWorkspace(workspaceId);
+			if (!issueTracker) {
+				console.warn(
+					`[EdgeWorker] No issue tracker found for repository-less prompted activity ${linearAgentActivitySessionId}`,
+				);
+				return;
+			}
+
+			fullIssue = await issueTracker.fetchIssue(issue.id);
+			const generalTasksDir = join(this.cyrusHome, "general-tasks");
+			const issueWorkspaceDir = join(generalTasksDir, fullIssue.identifier);
+			await mkdir(issueWorkspaceDir, { recursive: true });
+
+			const workspace: Workspace = {
+				path: issueWorkspaceDir,
+				isGitWorktree: false,
+			};
+
+			const issueMinimal: IssueMinimal = {
+				id: fullIssue.id,
+				identifier: fullIssue.identifier,
+				title: fullIssue.title,
+				description: fullIssue.description,
+				branchName:
+					fullIssue.branchName || `general-task-${fullIssue.identifier}`,
+			};
+
+			session = agentSessionManager.createLinearAgentSession(
+				linearAgentActivitySessionId,
+				fullIssue.id,
+				issueMinimal,
+				workspace,
+			);
+		} else {
+			const issueTracker = this.getIssueTrackerForWorkspace(workspaceId);
+			if (issueTracker) {
+				try {
+					fullIssue = await issueTracker.fetchIssue(issue.id);
+				} catch (error) {
+					console.warn(
+						`[EdgeWorker] Failed to fetch full issue for repository-less prompt ${issue.id}`,
+						error,
+					);
+				}
+			}
+		}
+
+		if (!session || !fullIssue) {
+			console.warn(
+				`[EdgeWorker] Missing session or issue for repository-less prompted activity ${linearAgentActivitySessionId}`,
+			);
+			return;
+		}
+
+		const existingRunner = session.agentRunner;
+		if (
+			existingRunner?.isRunning() &&
+			existingRunner.supportsStreamingInput &&
+			existingRunner.addStreamMessage
+		) {
+			existingRunner.addStreamMessage(agentActivity.content.body);
+			return;
+		}
+
+		if (!session.metadata?.procedure) {
+			const issueDescription =
+				`${fullIssue.title}\n\n${fullIssue.description || ""}`.trim();
+			const routingDecision =
+				await this.procedureAnalyzer.determineRoutine(issueDescription);
+			const fallbackProcedureName =
+				this.procedureAnalyzer.procedureNeedsRepository(
+					routingDecision.procedure.name,
+				)
+					? "plan-mode"
+					: routingDecision.procedure.name;
+			const fallbackProcedure = this.procedureAnalyzer.getProcedure(
+				fallbackProcedureName,
+			);
+			if (fallbackProcedure) {
+				this.procedureAnalyzer.initializeProcedureMetadata(
+					session,
+					fallbackProcedure,
+				);
+			}
+		}
+
+		const labels = await this.fetchIssueLabels(fullIssue);
+		const mcpConfig = this.buildRepositoryLessMcpConfig(workspaceToken);
+		const allowedTools = this.buildRepositoryLessAllowedTools();
+		const disallowedTools: string[] = [];
+		const promptInput = this.buildRepositoryLessPromptInput(
+			session,
+			fullIssue,
+			agentSession,
+			workspaceId,
+			this.findRepositoryByWorkspace(workspaceId),
+			labels,
+			agentActivity.content.body,
+			isNewSession,
+			guidance,
+		);
+		const assembly = await this.assemblePrompt(promptInput);
+
+		const resumeSessionId =
+			session.claudeSessionId || session.geminiSessionId || undefined;
+		const { config: runnerConfig, runnerType } =
+			this.buildRepositoryLessRunnerConfig(
+				session,
+				workspaceId,
+				mcpConfig,
+				assembly.systemPrompt,
+				allowedTools,
+				disallowedTools,
+				[session.workspace.path],
+				labels,
+				resumeSessionId,
+			);
+		const runner =
+			runnerType === "claude"
+				? new ClaudeRunner(runnerConfig)
+				: new GeminiRunner(runnerConfig);
+
+		this.repositoryLessRunners.set(linearAgentActivitySessionId, runner);
+		agentSessionManager.addAgentRunner(linearAgentActivitySessionId, runner);
+
+		if (runner.supportsStreamingInput && runner.startStreaming) {
+			await runner.startStreaming(assembly.userPrompt);
+		} else {
+			await runner.start(assembly.userPrompt);
 		}
 	}
 
@@ -2541,11 +3402,12 @@ export class EdgeWorker extends EventEmitter {
 			).length;
 
 			// Download new attachments from the comment
+			const workspaceToken = this.getWorkspaceTokenForRepo(repository);
 			const downloadResult = comment
 				? await this.downloadCommentAttachments(
 						comment.body,
 						attachmentsDir,
-						repository.linearToken,
+						workspaceToken,
 						existingAttachmentCount,
 					)
 				: {
@@ -2637,6 +3499,15 @@ export class EdgeWorker extends EventEmitter {
 
 		const repository = this.getCachedRepository(issueId);
 		if (!repository) {
+			const repositoryLessManager =
+				this.findRepositoryLessSessionManager(agentSessionId);
+			if (repositoryLessManager) {
+				await this.handleRepositoryLessPromptedActivity(
+					webhook,
+					repositoryLessManager,
+				);
+				return;
+			}
 			console.warn(
 				`[EdgeWorker] No cached repository found for prompted webhook ${agentSessionId}`,
 			);
@@ -2699,7 +3570,9 @@ export class EdgeWorker extends EventEmitter {
 		message: SDKMessage,
 		repositoryId: string,
 	): Promise<void> {
-		const agentSessionManager = this.agentSessionManagers.get(repositoryId);
+		const agentSessionManager =
+			this.agentSessionManagers.get(repositoryId) ||
+			this.findRepositoryLessSessionManager(linearAgentActivitySessionId);
 		// Integrate with AgentSessionManager to capture streaming messages
 		if (agentSessionManager) {
 			await agentSessionManager.handleClaudeMessage(
@@ -2764,8 +3637,6 @@ export class EdgeWorker extends EventEmitter {
 		if (!labels || labels.length === 0) {
 			return {
 				runnerType: "claude",
-				modelOverride: "opus",
-				fallbackModelOverride: "sonnet",
 			};
 		}
 
@@ -2842,9 +3713,33 @@ export class EdgeWorker extends EventEmitter {
 		// Default to claude if no runner labels found
 		return {
 			runnerType: "claude",
-			modelOverride: "opus",
-			fallbackModelOverride: "sonnet",
 		};
+	}
+
+	private ensureDistinctFallbackModel(
+		model: string,
+		fallbackModel: string,
+		runnerType: "claude" | "gemini",
+	): string {
+		if (model !== fallbackModel) {
+			return fallbackModel;
+		}
+
+		if (runnerType === "gemini") {
+			const normalizedModel = model.toLowerCase();
+			if (normalizedModel.includes("flash-lite")) {
+				return "gemini-2.5-flash";
+			}
+			if (normalizedModel.includes("flash")) {
+				return "gemini-2.5-flash-lite";
+			}
+			return "gemini-2.5-flash";
+		}
+
+		if (model.toLowerCase() === "sonnet") {
+			return "haiku";
+		}
+		return "sonnet";
 	}
 
 	/**
@@ -3844,6 +4739,11 @@ IMPORTANT: Focus specifically on addressing the new comment above. This is a new
 				prompt = `${prompt}\n\n<repository-specific-instruction>\n${repository.appendInstruction}\n</repository-specific-instruction>`;
 			}
 
+			// Append repository-less guidance for file attachments
+			if (repository.id.startsWith("repository-less-")) {
+				prompt = `${prompt}\n\n<repository-less-guidance>\nWhen working without a repository, attach any generated files (diagrams, documents, images, etc.) directly to the Linear thread or issue instead of pointing to local file paths. Only skip attachments when the request clearly expects repository-based outputs.\n</repository-less-guidance>`;
+			}
+
 			console.log(
 				`[EdgeWorker] Final prompt length: ${prompt.length} characters`,
 			);
@@ -4168,6 +5068,7 @@ ${newComment ? `New comment to address:\n${newComment.body}\n\n` : ""}Please ana
 				);
 			}
 
+			const workspaceToken = this.getWorkspaceTokenForRepo(repository);
 			// Download attachments up to the limit
 			for (const url of allUrls) {
 				if (attachmentCount >= maxAttachments) {
@@ -4182,7 +5083,7 @@ ${newComment ? `New comment to address:\n${newComment.body}\n\n` : ""}Please ana
 				const result = await this.downloadAttachment(
 					url,
 					tempPath,
-					repository.linearToken,
+					workspaceToken,
 				);
 
 				if (result.success) {
@@ -4545,17 +5446,18 @@ ${newComment ? `New comment to address:\n${newComment.body}\n\n` : ""}Please ana
 		repository: RepositoryConfig,
 		parentSessionId?: string,
 	): Record<string, McpServerConfig> {
-		// Always inject the Linear MCP servers with the repository's token
+		const workspaceToken = this.getWorkspaceTokenForRepo(repository);
+		// Always inject the Linear MCP servers with the workspace token
 		// https://linear.app/docs/mcp
 		const mcpConfig: Record<string, McpServerConfig> = {
 			linear: {
 				type: "http",
 				url: "https://mcp.linear.app/mcp",
 				headers: {
-					Authorization: `Bearer ${repository.linearToken}`,
+					Authorization: `Bearer ${workspaceToken}`,
 				},
 			},
-			"cyrus-tools": createCyrusToolsServer(repository.linearToken, {
+			"cyrus-tools": createCyrusToolsServer(workspaceToken, {
 				parentSessionId,
 				onSessionCreated: (childSessionId, parentId) => {
 					console.log(
@@ -5153,6 +6055,7 @@ ${input.userComment}
 		labels?: string[],
 		maxTurns?: number,
 		singleTurn?: boolean,
+		disallowAllTools?: boolean,
 	): { config: AgentRunnerConfig; runnerType: "claude" | "gemini" } {
 		// Configure PostToolUse hooks for screenshot tools to guide Claude to use linear_upload_file
 		// This ensures screenshots can be viewed in Linear comments instead of remaining as local files
@@ -5270,12 +6173,23 @@ ${input.userComment}
 
 		// Determine final model name with singleTurn suffix for Gemini
 		const finalModel =
-			modelOverride || repository.model || this.config.defaultModel;
+			modelOverride || repository.model || this.config.defaultModel || "sonnet";
+		const rawFallbackModel =
+			fallbackModelOverride ||
+			repository.fallbackModel ||
+			this.config.defaultFallbackModel ||
+			"sonnet";
+		const fallbackModel = this.ensureDistinctFallbackModel(
+			finalModel,
+			rawFallbackModel,
+			runnerType,
+		);
 
 		const config = {
 			workingDirectory: session.workspace.path,
 			allowedTools,
 			disallowedTools,
+			disallowAllTools,
 			allowedDirectories,
 			workspaceName: session.issue?.identifier || session.issueId,
 			cyrusHome: this.cyrusHome,
@@ -5284,10 +6198,7 @@ ${input.userComment}
 			appendSystemPrompt: systemPrompt || "",
 			// Priority order: label override > repository config > global default
 			model: finalModel,
-			fallbackModel:
-				fallbackModelOverride ||
-				repository.fallbackModel ||
-				this.config.defaultFallbackModel,
+			fallbackModel,
 			hooks,
 			// Enable Chrome integration for Claude runner (disabled for other runners)
 			...(runnerType === "claude" && { extraArgs: { chrome: null } }),
@@ -6251,6 +7162,7 @@ ${input.userComment}
 			labels, // Always pass labels to preserve model override
 			maxTurns, // Pass maxTurns if specified
 			currentSubroutine?.singleTurn, // singleTurn flag
+			currentSubroutine?.disallowAllTools,
 		);
 
 		// Create the appropriate runner based on session state
@@ -6342,6 +7254,54 @@ ${input.userComment}
 	}
 
 	/**
+	 * Post instant acknowledgment for repository-less prompted webhook.
+	 */
+	private async postInstantPromptedAcknowledgmentRepositoryLess(
+		linearAgentActivitySessionId: string,
+		workspaceId: string,
+		isStreaming: boolean,
+	): Promise<void> {
+		try {
+			const issueTracker = this.getIssueTrackerForWorkspace(workspaceId);
+			if (!issueTracker) {
+				console.warn(
+					`[EdgeWorker] No issue tracker found for workspace ${workspaceId}`,
+				);
+				return;
+			}
+
+			const message = isStreaming
+				? "I've queued up your message as guidance"
+				: "Getting started on that...";
+
+			const activityInput = {
+				agentSessionId: linearAgentActivitySessionId,
+				content: {
+					type: "thought",
+					body: message,
+				},
+			};
+
+			const result = await issueTracker.createAgentActivity(activityInput);
+			if (result.success) {
+				console.log(
+					`[EdgeWorker] Posted repository-less prompted acknowledgment for session ${linearAgentActivitySessionId} (streaming: ${isStreaming})`,
+				);
+			} else {
+				console.error(
+					`[EdgeWorker] Failed to post repository-less prompted acknowledgment:`,
+					result,
+				);
+			}
+		} catch (error) {
+			console.error(
+				`[EdgeWorker] Error posting repository-less prompted acknowledgment:`,
+				error,
+			);
+		}
+	}
+
+	/**
 	 * Fetch complete issue details from Linear API
 	 */
 	public async fetchFullIssueDetails(
@@ -6406,30 +7366,29 @@ ${input.userComment}
 			return undefined;
 		}
 
-		if (!repo.linearRefreshToken) {
+		if (!this.config.linearRefreshToken) {
 			console.warn(
-				`[EdgeWorker] No refresh token for repository ${repo.id}, token refresh disabled`,
+				"[EdgeWorker] No workspace refresh token configured, token refresh disabled",
+			);
+			return undefined;
+		}
+
+		if (this.config.linearWorkspaceId !== repo.linearWorkspaceId) {
+			console.warn(
+				`[EdgeWorker] Repository ${repo.id} workspace does not match configured workspace, token refresh disabled`,
 			);
 			return undefined;
 		}
 
 		const workspaceId = repo.linearWorkspaceId;
-		const workspaceName = repo.linearWorkspaceName || workspaceId;
+		const workspaceName = this.config.linearWorkspaceName || workspaceId;
 
 		return {
 			clientId,
 			clientSecret,
-			refreshToken: repo.linearRefreshToken,
+			refreshToken: this.config.linearRefreshToken,
 			workspaceId,
 			onTokenRefresh: async (tokens) => {
-				// Update repository config state (for EdgeWorker's internal tracking)
-				for (const [, repository] of this.repositories) {
-					if (repository.linearWorkspaceId === workspaceId) {
-						repository.linearToken = tokens.accessToken;
-						repository.linearRefreshToken = tokens.refreshToken;
-					}
-				}
-
 				// Persist tokens to config.json
 				await this.saveOAuthTokens({
 					linearToken: tokens.accessToken,
@@ -6459,17 +7418,28 @@ ${input.userComment}
 			const configContent = await readFile(this.configPath, "utf-8");
 			const config = JSON.parse(configContent);
 
-			// Find and update all repositories with this workspace ID
+			if (!config.linearWorkspaceId) {
+				config.linearWorkspaceId = tokens.linearWorkspaceId;
+			}
+
+			if (config.linearWorkspaceId === tokens.linearWorkspaceId) {
+				config.linearToken = tokens.linearToken;
+				if (tokens.linearRefreshToken) {
+					config.linearRefreshToken = tokens.linearRefreshToken;
+				}
+				if (tokens.linearWorkspaceName) {
+					config.linearWorkspaceName = tokens.linearWorkspaceName;
+				}
+			}
+
 			if (config.repositories && Array.isArray(config.repositories)) {
 				for (const repo of config.repositories) {
 					if (repo.linearWorkspaceId === tokens.linearWorkspaceId) {
-						repo.linearToken = tokens.linearToken;
-						if (tokens.linearRefreshToken) {
-							repo.linearRefreshToken = tokens.linearRefreshToken;
-						}
 						if (tokens.linearWorkspaceName) {
 							repo.linearWorkspaceName = tokens.linearWorkspaceName;
 						}
+						delete repo.linearToken;
+						delete repo.linearRefreshToken;
 					}
 				}
 			}

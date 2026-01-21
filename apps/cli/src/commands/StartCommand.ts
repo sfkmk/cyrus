@@ -9,38 +9,29 @@ export class StartCommand extends BaseCommand {
 			// Load edge configuration
 			const edgeConfig = this.app.config.load();
 			const repositories = edgeConfig.repositories || [];
+			const workspaceId = edgeConfig.linearWorkspaceId;
+			const token = edgeConfig.linearToken;
 
-			// Check if we're in setup waiting mode (no repositories + CYRUS_SETUP_PENDING flag)
-			if (
-				repositories.length === 0 &&
-				process.env.CYRUS_SETUP_PENDING === "true"
-			) {
-				// Enable setup waiting mode and start config watcher
-				this.app.enableSetupWaitingMode();
-
-				// Start setup waiting mode - server only, no EdgeWorker
-				await this.app.worker.startSetupWaitingMode();
-
-				// Setup signal handlers for graceful shutdown
-				this.app.setupSignalHandlers();
-
-				// Keep process alive and wait for configuration
-				return;
+			if (!workspaceId || !token) {
+				this.logger.error(
+					"Missing Linear workspace credentials. Run `cyrus self-auth` first.",
+				);
+				process.exit(1);
 			}
 
-			// Check if we're in idle mode (no repositories, post-onboarding)
-			if (repositories.length === 0) {
-				// Enable idle mode and start config watcher
-				this.app.enableIdleMode();
-
-				// Start idle mode - server infrastructure only, no EdgeWorker
-				await this.app.worker.startIdleMode();
-
-				// Setup signal handlers for graceful shutdown
-				this.app.setupSignalHandlers();
-
-				// Keep process alive and wait for configuration
-				return;
+			const mismatchedRepos = repositories.filter(
+				(repo) => repo.linearWorkspaceId !== workspaceId,
+			);
+			if (mismatchedRepos.length > 0) {
+				this.logger.error(
+					"Repository workspace IDs do not match the authenticated workspace.",
+				);
+				mismatchedRepos.forEach((repo) => {
+					this.logger.error(
+						`- ${repo.name}: ${repo.linearWorkspaceId || "<unset>"}`,
+					);
+				});
+				process.exit(1);
 			}
 
 			// Start the edge worker (SharedApplicationServer will start Cloudflare tunnel if CLOUDFLARE_TOKEN is set)

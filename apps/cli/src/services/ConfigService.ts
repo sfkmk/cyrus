@@ -85,6 +85,22 @@ export class ConfigService {
 			}
 		}
 
+		if (!config.defaultModel) {
+			config.defaultModel = "sonnet";
+			configModified = true;
+			this.logger.info(
+				`[Migration] Added defaultModel: "sonnet" to configuration`,
+			);
+		}
+
+		if (!config.defaultFallbackModel) {
+			config.defaultFallbackModel = "sonnet";
+			configModified = true;
+			this.logger.info(
+				`[Migration] Added defaultFallbackModel: "sonnet" to configuration`,
+			);
+		}
+
 		// Persist changes if any migrations were applied
 		if (configModified) {
 			this.save(config);

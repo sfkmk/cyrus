@@ -104,15 +104,10 @@ describe("SelfAddRepoCommand", () => {
 		it("should prompt for URL when not provided", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
-					repositories: [
-						{
-							id: "existing",
-							name: "existing-repo",
-							linearWorkspaceId: "ws-123",
-							linearToken: "token",
-							linearRefreshToken: "refresh",
-						},
-					],
+					linearWorkspaceId: "ws-123",
+					linearWorkspaceName: "Test Workspace",
+					linearToken: "token",
+					repositories: [],
 				}),
 			);
 
@@ -134,7 +129,9 @@ describe("SelfAddRepoCommand", () => {
 		it("should error when URL is empty after prompt", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
-					repositories: [{ linearWorkspaceId: "ws", linearToken: "tok" }],
+					linearWorkspaceId: "ws",
+					linearToken: "tok",
+					repositories: [],
 				}),
 			);
 
@@ -151,14 +148,10 @@ describe("SelfAddRepoCommand", () => {
 		it("should extract repo name from URL correctly", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
-					repositories: [
-						{
-							linearWorkspaceId: "ws-123",
-							linearToken: "token",
-							linearRefreshToken: "refresh",
-							linearWorkspaceName: "Test",
-						},
-					],
+					linearWorkspaceId: "ws-123",
+					linearWorkspaceName: "Test",
+					linearToken: "token",
+					repositories: [],
 				}),
 			);
 
@@ -179,13 +172,9 @@ describe("SelfAddRepoCommand", () => {
 		it("should handle URL without .git suffix", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
-					repositories: [
-						{
-							linearWorkspaceId: "ws-123",
-							linearToken: "token",
-							linearRefreshToken: "refresh",
-						},
-					],
+					linearWorkspaceId: "ws-123",
+					linearToken: "token",
+					repositories: [],
 				}),
 			);
 
@@ -208,12 +197,13 @@ describe("SelfAddRepoCommand", () => {
 		it("should error when repository already exists", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
+					linearWorkspaceId: "ws-123",
+					linearToken: "token",
 					repositories: [
 						{
 							id: "existing",
 							name: "existing-repo",
 							linearWorkspaceId: "ws-123",
-							linearToken: "token",
 						},
 					],
 				}),
@@ -233,29 +223,8 @@ describe("SelfAddRepoCommand", () => {
 		it("should error when no Linear credentials exist", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
-					repositories: [
-						{
-							id: "repo-1",
-							name: "other",
-							linearWorkspaceId: "",
-							linearToken: "",
-						},
-					],
-				}),
-			);
-
-			await expect(
-				command.execute(["https://github.com/user/new-repo.git"]),
-			).rejects.toThrow("process.exit called");
-			expect(mockExit).toHaveBeenCalledWith(1);
-			expect(mockApp.logger.error).toHaveBeenCalledWith(
-				expect.stringContaining("No Linear credentials found"),
-			);
-		});
-
-		it("should error when repositories array is empty", async () => {
-			mocks.mockReadFileSync.mockReturnValue(
-				JSON.stringify({
+					linearWorkspaceId: "",
+					linearToken: "",
 					repositories: [],
 				}),
 			);
@@ -264,23 +233,36 @@ describe("SelfAddRepoCommand", () => {
 				command.execute(["https://github.com/user/new-repo.git"]),
 			).rejects.toThrow("process.exit called");
 			expect(mockExit).toHaveBeenCalledWith(1);
+			expect(mockApp.logger.error).toHaveBeenCalledWith(
+				expect.stringContaining("No Linear workspace credentials found"),
+			);
+		});
+
+		it("should allow adding when repositories array is empty", async () => {
+			mocks.mockReadFileSync.mockReturnValue(
+				JSON.stringify({
+					linearWorkspaceId: "ws-123",
+					linearWorkspaceName: "Empty Workspace",
+					linearToken: "token",
+					repositories: [],
+				}),
+			);
+
+			await expect(
+				command.execute(["https://github.com/user/new-repo.git"]),
+			).rejects.toThrow("process.exit called");
+			expect(mockExit).toHaveBeenCalledWith(0);
 		});
 	});
 
-	describe("Workspace Selection", () => {
-		it("should auto-select when only one workspace exists", async () => {
+	describe("Workspace Credentials", () => {
+		it("should use workspace from config without prompting", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
-					repositories: [
-						{
-							id: "repo-1",
-							name: "existing",
-							linearWorkspaceId: "ws-only",
-							linearWorkspaceName: "Only Workspace",
-							linearToken: "token-1",
-							linearRefreshToken: "refresh-1",
-						},
-					],
+					linearWorkspaceId: "ws-only",
+					linearWorkspaceName: "Only Workspace",
+					linearToken: "token-1",
+					repositories: [],
 				}),
 			);
 
@@ -289,95 +271,6 @@ describe("SelfAddRepoCommand", () => {
 			).rejects.toThrow("process.exit called");
 			expect(mockExit).toHaveBeenCalledWith(0);
 
-			// Should not prompt for workspace
-			expect(mocks.mockQuestion).not.toHaveBeenCalledWith(
-				expect.stringContaining("Select workspace"),
-				expect.any(Function),
-			);
-
-			const writtenConfig = JSON.parse(
-				mocks.mockWriteFileSync.mock.calls[0][1],
-			);
-			const addedRepo = writtenConfig.repositories.find(
-				(r: any) => r.id === "generated-uuid-123",
-			);
-			expect(addedRepo.linearWorkspaceId).toBe("ws-only");
-		});
-
-		it("should prompt when multiple workspaces exist", async () => {
-			mocks.mockReadFileSync.mockReturnValue(
-				JSON.stringify({
-					repositories: [
-						{
-							id: "repo-1",
-							linearWorkspaceId: "ws-1",
-							linearWorkspaceName: "Workspace One",
-							linearToken: "token-1",
-							linearRefreshToken: "refresh-1",
-						},
-						{
-							id: "repo-2",
-							linearWorkspaceId: "ws-2",
-							linearWorkspaceName: "Workspace Two",
-							linearToken: "token-2",
-							linearRefreshToken: "refresh-2",
-						},
-					],
-				}),
-			);
-
-			mocks.mockQuestion.mockImplementation(
-				(_question: string, callback: Function) => {
-					callback("2"); // Select second workspace
-				},
-			);
-
-			await expect(
-				command.execute(["https://github.com/user/new-repo.git"]),
-			).rejects.toThrow("process.exit called");
-			expect(mockExit).toHaveBeenCalledWith(0);
-
-			const writtenConfig = JSON.parse(
-				mocks.mockWriteFileSync.mock.calls[0][1],
-			);
-			const addedRepo = writtenConfig.repositories.find(
-				(r: any) => r.id === "generated-uuid-123",
-			);
-			expect(addedRepo.linearWorkspaceId).toBe("ws-2");
-			expect(addedRepo.linearToken).toBe("token-2");
-		});
-
-		it("should use workspace from command line argument", async () => {
-			mocks.mockReadFileSync.mockReturnValue(
-				JSON.stringify({
-					repositories: [
-						{
-							id: "repo-1",
-							linearWorkspaceId: "ws-1",
-							linearWorkspaceName: "Workspace One",
-							linearToken: "token-1",
-							linearRefreshToken: "refresh-1",
-						},
-						{
-							id: "repo-2",
-							linearWorkspaceId: "ws-2",
-							linearWorkspaceName: "Workspace Two",
-							linearToken: "token-2",
-							linearRefreshToken: "refresh-2",
-						},
-					],
-				}),
-			);
-
-			await expect(
-				command.execute([
-					"https://github.com/user/new-repo.git",
-					"Workspace Two",
-				]),
-			).rejects.toThrow("process.exit called");
-			expect(mockExit).toHaveBeenCalledWith(0);
-
-			// Should not prompt
 			expect(mocks.mockQuestion).not.toHaveBeenCalled();
 
 			const writtenConfig = JSON.parse(
@@ -386,72 +279,8 @@ describe("SelfAddRepoCommand", () => {
 			const addedRepo = writtenConfig.repositories.find(
 				(r: any) => r.id === "generated-uuid-123",
 			);
-			expect(addedRepo.linearWorkspaceId).toBe("ws-2");
-		});
-
-		it("should error when specified workspace not found", async () => {
-			// Need multiple workspaces to avoid auto-selection
-			mocks.mockReadFileSync.mockReturnValue(
-				JSON.stringify({
-					repositories: [
-						{
-							id: "repo-1",
-							linearWorkspaceId: "ws-1",
-							linearWorkspaceName: "Workspace One",
-							linearToken: "token-1",
-						},
-						{
-							id: "repo-2",
-							linearWorkspaceId: "ws-2",
-							linearWorkspaceName: "Workspace Two",
-							linearToken: "token-2",
-						},
-					],
-				}),
-			);
-
-			await expect(
-				command.execute([
-					"https://github.com/user/new-repo.git",
-					"Nonexistent Workspace",
-				]),
-			).rejects.toThrow("process.exit called");
-			expect(mockExit).toHaveBeenCalledWith(1);
-			expect(mockApp.logger.error).toHaveBeenCalledWith(
-				expect.stringContaining("not found"),
-			);
-		});
-
-		it("should error on invalid workspace selection", async () => {
-			mocks.mockReadFileSync.mockReturnValue(
-				JSON.stringify({
-					repositories: [
-						{
-							id: "repo-1",
-							linearWorkspaceId: "ws-1",
-							linearWorkspaceName: "Workspace One",
-							linearToken: "token-1",
-						},
-						{
-							id: "repo-2",
-							linearWorkspaceId: "ws-2",
-							linearWorkspaceName: "Workspace Two",
-							linearToken: "token-2",
-						},
-					],
-				}),
-			);
-
-			mocks.mockQuestion.mockImplementation(
-				(_question: string, callback: Function) => {
-					callback("99"); // Invalid selection
-				},
-			);
-
-			await expect(
-				command.execute(["https://github.com/user/new-repo.git"]),
-			).rejects.toThrow("process.exit called");
-			expect(mockExit).toHaveBeenCalledWith(1);
+			expect(addedRepo.linearWorkspaceId).toBe("ws-only");
+			expect(addedRepo.linearWorkspaceName).toBe("Only Workspace");
 		});
 	});
 
@@ -459,13 +288,9 @@ describe("SelfAddRepoCommand", () => {
 		it("should clone repository to correct path", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
-					repositories: [
-						{
-							linearWorkspaceId: "ws-123",
-							linearToken: "token",
-							linearRefreshToken: "refresh",
-						},
-					],
+					linearWorkspaceId: "ws-123",
+					linearToken: "token",
+					repositories: [],
 				}),
 			);
 
@@ -483,13 +308,9 @@ describe("SelfAddRepoCommand", () => {
 		it("should skip clone if repository directory already exists", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
-					repositories: [
-						{
-							linearWorkspaceId: "ws-123",
-							linearToken: "token",
-							linearRefreshToken: "refresh",
-						},
-					],
+					linearWorkspaceId: "ws-123",
+					linearToken: "token",
+					repositories: [],
 				}),
 			);
 
@@ -510,13 +331,9 @@ describe("SelfAddRepoCommand", () => {
 		it("should error when git clone fails", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
-					repositories: [
-						{
-							linearWorkspaceId: "ws-123",
-							linearToken: "token",
-							linearRefreshToken: "refresh",
-						},
-					],
+					linearWorkspaceId: "ws-123",
+					linearToken: "token",
+					repositories: [],
 				}),
 			);
 
@@ -535,13 +352,14 @@ describe("SelfAddRepoCommand", () => {
 		it("should add repository with correct fields", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
+					linearWorkspaceId: "ws-123",
+					linearWorkspaceName: "Test Workspace",
+					linearToken: "existing-token",
 					repositories: [
 						{
 							id: "existing",
 							linearWorkspaceId: "ws-123",
 							linearWorkspaceName: "Test Workspace",
-							linearToken: "existing-token",
-							linearRefreshToken: "existing-refresh",
 						},
 					],
 				}),
@@ -569,8 +387,6 @@ describe("SelfAddRepoCommand", () => {
 				workspaceBaseDir: "/home/user/.cyrus/worktrees",
 				linearWorkspaceId: "ws-123",
 				linearWorkspaceName: "Test Workspace",
-				linearToken: "existing-token",
-				linearRefreshToken: "existing-refresh",
 				isActive: true,
 			});
 		});
@@ -578,20 +394,20 @@ describe("SelfAddRepoCommand", () => {
 		it("should preserve existing repositories", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
+					linearWorkspaceId: "ws-123",
+					linearWorkspaceName: "Workspace One",
+					linearToken: "token-1",
 					repositories: [
 						{
 							id: "existing-1",
 							name: "repo-1",
 							linearWorkspaceId: "ws-123",
-							linearToken: "token-1",
-							linearRefreshToken: "refresh-1",
 						},
 						{
 							id: "existing-2",
 							name: "repo-2",
 							linearWorkspaceId: "ws-456",
-							linearToken: "token-2",
-							linearRefreshToken: "refresh-2",
+							linearWorkspaceName: "Workspace Two",
 						},
 					],
 				}),
@@ -624,14 +440,10 @@ describe("SelfAddRepoCommand", () => {
 		it("should log success with repo details", async () => {
 			mocks.mockReadFileSync.mockReturnValue(
 				JSON.stringify({
-					repositories: [
-						{
-							linearWorkspaceId: "ws-123",
-							linearWorkspaceName: "My Workspace",
-							linearToken: "token",
-							linearRefreshToken: "refresh",
-						},
-					],
+					linearWorkspaceId: "ws-123",
+					linearWorkspaceName: "My Workspace",
+					linearToken: "token",
+					repositories: [],
 				}),
 			);
 

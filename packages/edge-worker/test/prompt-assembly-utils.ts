@@ -7,7 +7,6 @@
 import type { RepositoryConfig } from "cyrus-core";
 import { expect } from "vitest";
 import { EdgeWorker } from "../src/EdgeWorker.js";
-import type { EdgeWorkerConfig } from "../src/types.js";
 
 /**
  * Create an EdgeWorker instance for testing
@@ -31,9 +30,11 @@ export function createTestWorker(
 		issueTrackers.set(repo.id, mockIssueTracker as any);
 	}
 
-	const config: EdgeWorkerConfig = {
+	const config = {
 		cyrusHome: "/tmp/test-cyrus-home",
 		defaultModel: "sonnet",
+		linearToken: "test-token",
+		linearWorkspaceId: repositories[0]?.linearWorkspaceId || "test-workspace",
 		linearWorkspaceSlug,
 		repositories,
 		issueTrackers,

@@ -370,6 +370,8 @@ export interface AgentRunnerConfig {
 	allowedTools?: string[];
 	/** List of disallowed tool patterns */
 	disallowedTools?: string[];
+	/** Force-disable all tool usage when true */
+	disallowAllTools?: boolean;
 	/** Directories the agent can read from */
 	allowedDirectories?: string[];
 	/** Session ID to resume from a previous session */

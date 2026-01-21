@@ -1,11 +1,9 @@
-import type {
-	Attachment,
-	AttachmentConnection,
-	LinearIssue,
-} from "@linear/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EdgeWorker } from "../src/EdgeWorker";
-import type { EdgeWorkerConfig } from "../src/types";
+
+type Attachment = any;
+type AttachmentConnection = any;
+type EdgeWorkerConfig = any;
 
 // Mock fs/promises
 vi.mock("node:fs/promises", () => ({
@@ -33,6 +31,8 @@ describe("EdgeWorker - Native Attachments", () => {
 		mockConfig = {
 			proxyUrl: "http://localhost:3000",
 			cyrusHome: "/tmp/test-cyrus-home",
+			linearToken: "test-token",
+			linearWorkspaceId: "test-workspace",
 			repositories: [
 				{
 					id: "test-repo",
@@ -79,7 +79,7 @@ describe("EdgeWorker - Native Attachments", () => {
 				attachments: vi.fn().mockResolvedValue({
 					nodes: mockAttachments,
 				} as AttachmentConnection),
-			} as unknown as LinearIssue;
+			} as any;
 
 			// Mock IssueTrackerService
 			const mockIssueTracker = {
@@ -118,7 +118,7 @@ describe("EdgeWorker - Native Attachments", () => {
 				attachments: vi.fn().mockResolvedValue({
 					nodes: [],
 				} as AttachmentConnection),
-			} as unknown as LinearIssue;
+			} as any;
 
 			const mockIssueTracker = {
 				getComments: vi.fn().mockResolvedValue([]),
@@ -145,7 +145,7 @@ describe("EdgeWorker - Native Attachments", () => {
 				title: "Test Issue with Error",
 				description: "Testing error handling",
 				attachments: vi.fn().mockRejectedValue(new Error("API Error")),
-			} as unknown as LinearIssue;
+			} as any;
 
 			const mockIssueTracker = {
 				getComments: vi.fn().mockResolvedValue([]),

@@ -35,15 +35,13 @@ export class SelfAuthCommand extends BaseCommand {
 			process.exit(1);
 		}
 
-		// Check config file exists
+		// Load or create config file
 		const configPath = resolve(this.app.cyrusHome, DEFAULT_CONFIG_FILENAME);
 		let config: EdgeConfig;
 		try {
 			config = JSON.parse(readFileSync(configPath, "utf-8")) as EdgeConfig;
 		} catch {
-			this.logError(`Config file not found: ${configPath}`);
-			console.log("Run 'cyrus' first to create initial configuration.");
-			process.exit(1);
+			config = { repositories: [] };
 		}
 
 		console.log("Configuration:");
@@ -74,13 +72,9 @@ export class SelfAuthCommand extends BaseCommand {
 			this.logSuccess(`Workspace: ${workspace.name} (${workspace.id})`);
 
 			// Update config.json
-			console.log("Saving tokens to config.json...");
-			this.overwriteRepoConfigTokens(config, configPath, tokens, workspace);
-
-			const updatedCount = config.repositories.filter(
-				(r) => r.linearWorkspaceId === workspace.id,
-			).length;
-			this.logSuccess(`Updated ${updatedCount} repository/repositories`);
+			console.log("Saving workspace credentials to config.json...");
+			this.overwriteWorkspaceCredentials(config, configPath, tokens, workspace);
+			this.logSuccess("Workspace credentials saved");
 
 			console.log();
 			this.logSuccess(
@@ -238,24 +232,45 @@ export class SelfAuthCommand extends BaseCommand {
 		return { id: organization.id, name: organization.name || organization.id };
 	}
 
-	private overwriteRepoConfigTokens(
+	private overwriteWorkspaceCredentials(
 		config: EdgeConfig,
 		configPath: string,
 		tokens: { accessToken: string; refreshToken?: string },
 		workspace: { id: string; name: string },
 	): void {
-		// Update all repositories matching this workspace (or unset workspace)
+		const mismatchedRepos = config.repositories.filter(
+			(repo) =>
+				repo.linearWorkspaceId && repo.linearWorkspaceId !== workspace.id,
+		);
+
+		if (mismatchedRepos.length > 0) {
+			this.logError(
+				"Existing repositories belong to a different Linear workspace.",
+			);
+			mismatchedRepos.forEach((repo) => {
+				console.log(
+					`   - ${repo.name}: ${repo.linearWorkspaceId} (expected ${workspace.id})`,
+				);
+			});
+			process.exit(1);
+		}
+
+		config.linearToken = tokens.accessToken;
+		config.linearRefreshToken = tokens.refreshToken;
+		config.linearWorkspaceId = workspace.id;
+		config.linearWorkspaceName = workspace.name;
+		if (!config.defaultModel) {
+			config.defaultModel = "sonnet";
+		}
+		if (!config.defaultFallbackModel) {
+			config.defaultFallbackModel = "sonnet";
+		}
+
 		for (const repo of config.repositories) {
-			if (
-				repo.linearWorkspaceId === workspace.id ||
-				!repo.linearWorkspaceId ||
-				repo.linearWorkspaceId === ""
-			) {
-				repo.linearToken = tokens.accessToken;
-				repo.linearRefreshToken = tokens.refreshToken;
-				repo.linearWorkspaceId = workspace.id;
-				repo.linearWorkspaceName = workspace.name;
-			}
+			repo.linearWorkspaceId = workspace.id;
+			repo.linearWorkspaceName = workspace.name;
+			delete repo.linearToken;
+			delete repo.linearRefreshToken;
 		}
 
 		writeFileSync(configPath, JSON.stringify(config, null, "\t"), "utf-8");

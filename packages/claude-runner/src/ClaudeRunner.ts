@@ -72,8 +72,9 @@ export class ClaudeRunner extends EventEmitter implements IAgentRunner {
 		this.cyrusHome = config.cyrusHome;
 		this.formatter = new ClaudeMessageFormatter();
 
-		// Create canUseTool callback if onAskUserQuestion is provided
-		if (config.onAskUserQuestion) {
+		if (config.disallowAllTools) {
+			this.canUseToolCallback = this.createNoToolsCallback();
+		} else if (config.onAskUserQuestion) {
 			this.canUseToolCallback = this.createCanUseToolCallback();
 		}
 
@@ -205,6 +206,18 @@ export class ClaudeRunner extends EventEmitter implements IAgentRunner {
 					message: `Failed to present question: ${errorMessage}`,
 				};
 			}
+		};
+	}
+
+	private createNoToolsCallback(): CanUseTool {
+		return async (toolName: string): Promise<PermissionResult> => {
+			console.log(
+				`[ClaudeRunner] Tool use denied (tool: ${toolName}) because disallowAllTools is enabled`,
+			);
+			return {
+				behavior: "deny",
+				message: "Tool use is disabled for this subroutine.",
+			};
 		};
 	}
 

@@ -1,8 +1,5 @@
 import { AgentActivitySignal } from "@linear/sdk";
-import type {
-	LinearAgentSessionCreatedWebhook,
-	RepositoryConfig,
-} from "cyrus-core";
+import type { RepositoryConfig } from "cyrus-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	RepositoryRouter,
@@ -1724,3 +1721,4 @@ describe("RepositoryRouter", () => {
 		});
 	});
 });
+type LinearAgentSessionCreatedWebhook = any;

@@ -1,6 +1,6 @@
+import type { EdgeWorkerConfig, RepositoryConfig } from "cyrus-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EdgeWorker } from "../src/EdgeWorker.js";
-import type { EdgeWorkerConfig, RepositoryConfig } from "../src/types.js";
 
 // Mock fs/promises
 vi.mock("fs/promises", () => ({
@@ -93,6 +93,8 @@ describe("EdgeWorker - Status Endpoint", () => {
 		mockConfig = {
 			platform: "linear",
 			cyrusHome: "/test/.cyrus",
+			linearToken: "test-token",
+			linearWorkspaceId: "test-workspace",
 			repositories: [mockRepository],
 		};
 	});
