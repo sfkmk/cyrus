@@ -136,6 +136,9 @@ export class EdgeWorker extends EventEmitter {
 	private repositoryLessIssueTrackers: Map<string, IIssueTrackerService> =
 		new Map();
 
+	/** Cached ID of the current authenticated user (the agent) */
+	private currentUserId: string | undefined;
+
 	constructor(config: EdgeWorkerConfig) {
 		super();
 		this.config = config;
@@ -1794,18 +1797,14 @@ export class EdgeWorker extends EventEmitter {
 							`[EdgeWorker] No repository configured for workspace ${workspaceId}`,
 						);
 					}
-					return;
-				}
-
-				if (routingResult.type === "needs_selection") {
+					// Fall through to repository-less mode
+				} else if (routingResult.type === "needs_selection") {
 					await this.repositoryRouter.elicitUserRepositorySelection(
 						webhook,
 						routingResult.workspaceRepos,
 					);
 					return;
-				}
-
-				if (routingResult.type === "selected") {
+				} else if (routingResult.type === "selected") {
 					repository = routingResult.repository;
 					const routingMethod = routingResult.routingMethod;
 
@@ -1821,14 +1820,9 @@ export class EdgeWorker extends EventEmitter {
 					);
 				}
 			}
+		}
 
-			if (!repository) {
-				console.error(
-					`[EdgeWorker] No repository found for issue that needs repository`,
-				);
-				return;
-			}
-
+		if (repository) {
 			// Initialize with repository
 			const { agentSession, guidance } = webhook;
 			await this.initializeAgentRunner(
@@ -1839,7 +1833,14 @@ export class EdgeWorker extends EventEmitter {
 			);
 		} else {
 			// Repository-less mode
-			console.log(`[EdgeWorker] Repository-less mode for non-coding task`);
+			if (needsRepository) {
+				console.log(
+					`[EdgeWorker] Falling back to repository-less mode for procedure that requested repository`,
+				);
+			} else {
+				console.log(`[EdgeWorker] Repository-less mode for non-coding task`);
+			}
+
 			const { agentSession, guidance } = webhook;
 			await this.processRepositoryLessSession(
 				agentSession,
@@ -3548,12 +3549,12 @@ export class EdgeWorker extends EventEmitter {
 
 		// Post ONE farewell comment on the issue (not in any thread) if there were active sessions
 		if (activeThreadCount > 0) {
-			await this.postComment(
-				issue.id,
-				"I've been unassigned and am stopping work now.",
-				repository.id,
-				// No parentId - post as a new comment on the issue
-			);
+			const issueTracker = this.issueTrackers.get(repository.id);
+			if (issueTracker) {
+				await issueTracker.createComment(issue.id, {
+					body: "I've been unassigned and am stopping work now.",
+				});
+			}
 		}
 
 		// Emit events
@@ -4491,11 +4492,34 @@ Focus on addressing the specific request in the mention. You can use the Linear 
 	/**
 	 * Format Linear comments into a threaded structure that mirrors the Linear UI
 	 * @param comments Array of Linear comments
+	 * @param repository Optional repository config to fetch current user ID if not cached
 	 * @returns Formatted string showing comment threads
 	 */
-	private async formatCommentThreads(comments: Comment[]): Promise<string> {
+	private async formatCommentThreads(
+		comments: Comment[],
+		repository?: RepositoryConfig,
+	): Promise<string> {
 		if (comments.length === 0) {
 			return "No comments yet.";
+		}
+
+		// Ensure we have the current user ID to filter out agent's own comments
+		if (!this.currentUserId && repository) {
+			try {
+				const issueTracker = this.issueTrackers.get(repository.id);
+				if (issueTracker) {
+					const currentUser = await issueTracker.fetchCurrentUser();
+					this.currentUserId = currentUser.id;
+					console.log(
+						`[EdgeWorker] Cached current user ID: ${this.currentUserId}`,
+					);
+				}
+			} catch (error) {
+				console.warn(
+					"[EdgeWorker] Failed to fetch current user ID for comment filtering:",
+					error,
+				);
+			}
 		}
 
 		// Group comments by thread (root comments and their replies)
@@ -4504,6 +4528,12 @@ Focus on addressing the specific request in the mention. You can use the Linear 
 
 		// First pass: identify root comments and create thread structure
 		for (const comment of comments) {
+			// Skip comments by the agent itself
+			const user = await comment.user;
+			if (user?.id === this.currentUserId) {
+				continue;
+			}
+
 			const parent = await comment.parent;
 			if (!parent) {
 				// This is a root comment
@@ -4514,6 +4544,12 @@ Focus on addressing the specific request in the mention. You can use the Linear 
 
 		// Second pass: assign replies to their threads
 		for (const comment of comments) {
+			// Skip comments by the agent itself (check again for replies)
+			const user = await comment.user;
+			if (user?.id === this.currentUserId) {
+				continue;
+			}
+
 			const parent = await comment.parent;
 			if (parent?.id) {
 				const thread = threads.get(parent.id);
@@ -4645,7 +4681,10 @@ ${reply.body}
 
 					const commentNodes = comments.nodes;
 					if (commentNodes.length > 0) {
-						commentThreads = await this.formatCommentThreads(commentNodes);
+						commentThreads = await this.formatCommentThreads(
+							commentNodes,
+							repository,
+						);
 						console.log(
 							`[EdgeWorker] Formatted ${commentNodes.length} comments into threads`,
 						);
@@ -4928,30 +4967,6 @@ ${newComment ? `New comment to address:\n${newComment.body}\n\n` : ""}Please ana
 	//   }
 	//   await issueTracker.createComment(commentData)
 	// }
-
-	/**
-	 * Post a comment to Linear
-	 */
-	private async postComment(
-		issueId: string,
-		body: string,
-		repositoryId: string,
-		parentId?: string,
-	): Promise<void> {
-		// Get the issue tracker for this repository
-		const issueTracker = this.issueTrackers.get(repositoryId);
-		if (!issueTracker) {
-			throw new Error(`No issue tracker found for repository ${repositoryId}`);
-		}
-		const commentInput: { body: string; parentId?: string } = {
-			body,
-		};
-		// Add parent ID if provided (for reply)
-		if (parentId) {
-			commentInput.parentId = parentId;
-		}
-		await issueTracker.createComment(issueId, commentInput);
-	}
 
 	/**
 	 * Format todos as Linear checklist markdown
